@@ -55,5 +55,16 @@ int main() {
   assert(manager.detachFilesystemForRawAccess() != nullptr);
   assert(!manager.ready() && fakeSd::volumeEnds == 2);
   assert(deviceEnds == stopped);  // raw owner keeps its transport alive
-  std::puts("SDMMC checked shutdown and raw-handoff tests passed");
+
+  BoardConfig::ACTIVE.sdmmc.parkLowWhenOff = true;
+  assert(manager.shutdown());  // sleep also parks a bus left live by raw access
+  assert(BoardConfig::parkCalls == 1 && deviceEnds == stopped + 1 && floatedPins == 6);
+  assert(manager.begin());
+  fakeSd::rootSyncFails = true;
+  assert(!manager.shutdown());
+  assert(manager.ready() && BoardConfig::parkCalls == 1);
+  fakeSd::rootSyncFails = false;
+  assert(manager.shutdown());
+  assert(!manager.ready() && BoardConfig::parkCalls == 2 && floatedPins == 6);
+  std::puts("SDMMC checked shutdown, raw handoff and Silkscreen parking passed");
 }

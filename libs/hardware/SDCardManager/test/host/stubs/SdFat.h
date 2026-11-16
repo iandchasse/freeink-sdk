@@ -75,7 +75,7 @@ class FsFile {
     return read(&byte, 1) == 1 ? byte : -1;
   }
   FsFile openNextFile() { return FsFile(); }
-  void getName(char*, size_t) const {}
+  size_t getName(char*, size_t) const { return 0; }
   size_t print(const String& text) { return text.size(); }
 
  private:

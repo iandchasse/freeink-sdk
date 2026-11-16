@@ -16,6 +16,7 @@
 namespace BoardConfig {
 struct SdmmcPins {
   int clk = 1, cmd = 2, d0 = 3, d1 = 4, d2 = 5, d3 = 6;
+  bool parkLowWhenOff = false;
 };
 struct Profile {
   SdmmcPins sdmmc;
@@ -30,5 +31,7 @@ struct Profile {
   const char* name = "Host test";
 };
 inline Profile ACTIVE;
+inline unsigned parkCalls = 0;
+inline void parkSdmmcBus() { ++parkCalls; }
 inline bool isOnePage() { return false; }
 }  // namespace BoardConfig
