@@ -15,11 +15,12 @@
 // forces SdFat's USE_UTF8_LONG_NAMES on for the whole build — without it,
 // SdFat mangles any non-ASCII long filename into an unopenable path.
 
-#include <WString.h>
-#include <vector>
-#include <string>
-#include <SdFat.h>
 #include <BoardConfig.h>
+#include <SdFat.h>
+#include <WString.h>
+
+#include <string>
+#include <vector>
 
 #if FREEINK_SD_SDMMC
 namespace freeink {
@@ -94,10 +95,20 @@ class SDCardManager {
   // second driver is needed for the SPI path).
   FsBlockDeviceInterface* rawBlockDevice();
   // End the FsVolume mount while keeping the block device alive for a raw
-  // USB-MSC owner, after writing SdFat's cached sectors back (syncVolume()). The
-  // caller must reinitialize the manager (begin()) after the owner releases the
-  // card. Returns null when nothing is mounted.
+  // USB-MSC owner. The caller must reinitialize the manager (begin()) after the
+  // owner releases the card. Returns null when unmounted or a checked volume
+  // flush fails; a failed flush retains the firmware's mount.
   FsBlockDeviceInterface* detachFilesystemForRawAccess();
+  // Call after checked file saves have drained all writers. Flushes volume
+  // metadata without dropping the mount; failure leaves the card available.
+  bool syncFilesystem();
+#if FREEINK_SD_SDMMC
+  // Flush the volume, stop the host, and park the SDMMC bus for deep sleep.
+  // Call only after all file users have stopped. Waking remounts through begin().
+  bool shutdown();
+#else
+  bool shutdown() { return !initialized || syncFilesystem(); }
+#endif
 
 #if FREEINK_DIAGNOSTICS
   // Card and link details for a bring-up screen, from what the mount already
@@ -126,23 +137,11 @@ class SDCardManager {
   };
   CardInfo cardInfo();
 #endif
-  // Flush volume caches before sleep. SDMMC also unmounts, stops the host and
-  // parks the bus pads; SPI only flushes before rail removal. Idempotent; call
-  // after all file users stop. A deep-sleep wake remounts through begin().
-  void shutdown();
 
- static SDCardManager& getInstance() { return instance; }
+  static SDCardManager& getInstance() { return instance; }
 
  private:
   static SDCardManager instance;
-
-  // SdFat keeps one directory/data sector and, with USE_SEPARATE_FAT_CACHE, one
-  // FAT sector in RAM, written back only when a file is synced or closed or
-  // another sector takes the cache; FsVolume::end() drops the volume without
-  // writing either. Syncing any file of the volume writes both back (its
-  // partition's cacheSync()), so this syncs the root directory. A file still open
-  // for writing keeps its own size and first cluster until it is closed.
-  void syncVolume();
 
   bool initialized = false;
   PowerHook _powerHook = nullptr;

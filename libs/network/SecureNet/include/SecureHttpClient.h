@@ -39,6 +39,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <string>
@@ -188,6 +189,11 @@ class SecureHttpClient {
       // Refuse to silently drop transport security: a https -> http redirect
       // stops here (the caller sees the 3xx) unless explicitly allowed.
       if (_scheme == "https" && scheme == "http" && !_allowRedirectDowngrade) return status;
+      // Credentials and caller headers were given for the original origin.
+      if (scheme != _scheme || host != _host || port != _port) {
+        clearBasicAuth();
+        _headers.clear();
+      }
       _scheme = scheme;
       _host = host;
       _path = path;
@@ -245,7 +251,9 @@ class SecureHttpClient {
 
       const unsigned long headerDeadline = millis() + _timeoutMs;
       std::string line;
-      if (!readLine(*_conn, line, headerDeadline, shouldAbort)) {
+      size_t headerBytes = 0;
+      bool skipped = false;
+      if (!readHeaderLine(*_conn, line, headerDeadline, headerBytes, skipped, false, shouldAbort)) {
         closeConnection();
         if (reusing && attempt == 0 && !_aborted) continue;
         return -1;
@@ -257,21 +265,16 @@ class SecureHttpClient {
       bool keepAlive = line.compare(0, 9, "HTTP/1.0 ") != 0;
 
       bool headersComplete = false;
-      size_t headerBytes = 0;
-      size_t lineBytes = 0;
-      bool skipped = false;
+      size_t headerCount = 0;
       std::string transferEncoding;
-      while (readHeaderLine(*_conn, line, headerDeadline, lineBytes, skipped, shouldAbort)) {
-        headerBytes += lineBytes;
-        if (headerBytes > MAX_HEADER_BYTES || _responseHeaders.size() >= 64) {
-          closeConnection();
-          return -1;
-        }
-        if (skipped) continue;
-        if (line.empty()) {
+      while (readHeaderLine(*_conn, line, headerDeadline, headerBytes, skipped, true, shouldAbort)) {
+        if (!skipped && line.empty()) {
           headersComplete = true;
           break;
-        }  // end of headers
+        }
+        // Count discarded and malformed lines too, not only stored headers.
+        if (++headerCount > MAX_HEADER_COUNT) break;
+        if (skipped) continue;
         const size_t colon = line.find(':');
         if (colon == std::string::npos) continue;
         std::string name = line.substr(0, colon);
@@ -313,7 +316,10 @@ class SecureHttpClient {
       _reportProgress = !discardBody && static_cast<bool>(_progress);
 
       bool reusableFraming = true;
-      if (transferEncoding.find("chunked") != std::string::npos) {
+      // These never carry a body, whatever their headers say (RFC 9112 §6.3).
+      if (_status == 204 || _status == 304 || strcmp(method, "HEAD") == 0) {
+        _bodyComplete = true;
+      } else if (transferEncoding.find("chunked") != std::string::npos) {
         _bodyComplete = readChunked(*_conn, bodySink, shouldAbort);
       } else if (transferEncoding.empty() || transferEncoding == "identity") {
         if (_haveContentLength) {
@@ -357,6 +363,30 @@ class SecureHttpClient {
     return found == _responseHeaders.end() ? "" : found->value;
   }
 
+  // Join a list-valued field (e.g. WWW-Authenticate) without copying unrelated
+  // headers. Pass a lowercased name; do not use for Set-Cookie.
+  std::string getCombinedHeader(const char* lowercaseName) const {
+    size_t bytes = 0;
+    size_t count = 0;
+    for (const auto& header : _responseHeaders) {
+      if (header.name == lowercaseName) {
+        bytes += header.value.size();
+        ++count;
+      }
+    }
+    std::string value;
+    if (count == 0) return value;
+    value.reserve(bytes + 2 * (count - 1));
+    bool first = true;
+    for (const auto& header : _responseHeaders) {
+      if (header.name != lowercaseName) continue;
+      if (!first) value += ", ";
+      value += header.value;
+      first = false;
+    }
+    return value;
+  }
+
   // Borrow one unambiguous response header without copying the header collection
   // or its values. Pass a lowercased name. Null means absent or duplicated;
   // the pointer stays valid only until begin(), another request, or destruction.
@@ -383,7 +413,10 @@ class SecureHttpClient {
   }
 
   static bool resolveUrl(const std::string& baseUrl, const std::string& location, std::string& resolved) {
-    if (location.find("://") != std::string::npos) {
+    // Absolute only when "://" ends a real scheme prefix, not when it sits in
+    // a path or query ("/login?next=https://...").
+    const size_t schemeEnd = location.find("://");
+    if (schemeEnd != std::string::npos && schemeEnd > 0 && location.find_first_of("/?#") > schemeEnd) {
       resolved = location;
       return true;
     }
@@ -393,11 +426,17 @@ class SecureHttpClient {
     uint16_t port = 0;
     if (!parseUrl(baseUrl, scheme, host, path, port)) return false;
     const std::string authority = hostHeaderFor(scheme, host, port);
+    if (location.compare(0, 2, "//") == 0) {  // protocol-relative
+      resolved = scheme + ":" + location;
+      return true;
+    }
     if (!location.empty() && location[0] == '/') {
       resolved = scheme + "://" + authority + location;
       return true;
     }
     std::string parent = path;
+    const size_t query = parent.find('?');  // slashes in the query are not path segments
+    if (query != std::string::npos) parent.erase(query);
     const size_t slash = parent.rfind('/');
     parent = slash == std::string::npos ? "/" : parent.substr(0, slash + 1);
     resolved = scheme + "://" + authority + parent + location;
@@ -438,14 +477,27 @@ class SecureHttpClient {
     std::transform(scheme.begin(), scheme.end(), scheme.begin(),
                    [](unsigned char c) { return static_cast<char>(tolower(c)); });
     const size_t hostStart = schemeEnd + 3;
-    const size_t pathStart = url.find('/', hostStart);
-    const std::string hostPort =
+    // The authority ends at the first of / ? # and any userinfo is dropped,
+    // exactly as fetchOrigin() does: the host dialed must be the host whose
+    // origin credentials were scoped to ("https://evil:443@trusted/" is trusted).
+    const size_t pathStart = url.find_first_of("/?#", hostStart);
+    std::string hostPort =
         pathStart == std::string::npos ? url.substr(hostStart) : url.substr(hostStart, pathStart - hostStart);
+    const size_t at = hostPort.rfind('@');
+    if (at != std::string::npos) hostPort.erase(0, at + 1);
     path = pathStart == std::string::npos ? "/" : url.substr(pathStart);
+    if (path[0] != '/') path.insert(path.begin(), '/');
+    const size_t fragment = path.find('#');
+    if (fragment != std::string::npos) path.erase(fragment);
     const size_t portSep = hostPort.rfind(':');
     if (portSep != std::string::npos) {
       host = hostPort.substr(0, portSep);
-      port = static_cast<uint16_t>(atoi(hostPort.substr(portSep + 1).c_str()));
+      const std::string digits = hostPort.substr(portSep + 1);
+      if (digits.empty() || digits.size() > 5 || digits.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+      const long value = strtol(digits.c_str(), nullptr, 10);
+      if (value < 1 || value > 65535) return false;
+      port = static_cast<uint16_t>(value);
     } else {
       host = hostPort;
       port = scheme == "https" ? 443 : 80;
@@ -595,30 +647,31 @@ class SecureHttpClient {
     return false;
   }
 
-  // GitHub release responses can include a Content-Security-Policy header longer
-  // than MAX_LINE. Drain only that nonessential header without buffering it;
-  // keep size limits and reject oversized headers that might affect framing,
-  // redirects, authentication, or other callers.
-  bool readHeaderLine(Client& c, std::string& line, unsigned long deadline, size_t& bytes, bool& skipped,
-                      const AbortCallback& shouldAbort = nullptr) {
+  // Only an exact, case-insensitive CSP field may overflow the buffered-line cap.
+  // Reuse the line allocation, then drain without retaining its contents.
+  // The shared wire budget includes status, CR/LF and discarded bytes, and
+  // the absolute deadline also applies when the transport is always readable.
+  bool readHeaderLine(Client& c, std::string& line, unsigned long deadline, size_t& headerBytes, bool& skipped,
+                      bool allowCsp, const AbortCallback& shouldAbort = nullptr) {
     line.clear();
-    bytes = 0;
     skipped = false;
     static constexpr char CSP_PREFIX[] = "content-security-policy:";
     while (static_cast<int32_t>(millis() - deadline) < 0) {
       if (isAborted(shouldAbort)) return false;
       while (c.available() > 0) {
+        if (static_cast<int32_t>(millis() - deadline) >= 0 || isAborted(shouldAbort)) return false;
+        if (headerBytes >= MAX_HEADER_BYTES) return false;
         const int ch = c.read();
         if (ch < 0) break;
+        ++headerBytes;
         if (ch == '\n') {
           if (!skipped && !line.empty() && line.back() == '\r') line.pop_back();
           return true;
         }
-        if (++bytes > MAX_HEADER_BYTES) return false;
         if (skipped) continue;
         if (line.size() >= MAX_LINE) {
-          if (!std::equal(CSP_PREFIX, CSP_PREFIX + sizeof(CSP_PREFIX) - 1, line.begin(),
-                          [](unsigned char a, unsigned char b) { return tolower(a) == tolower(b); })) {
+          if (!allowCsp || !std::equal(CSP_PREFIX, CSP_PREFIX + sizeof(CSP_PREFIX) - 1, line.begin(),
+                                       [](unsigned char a, unsigned char b) { return a == tolower(b); })) {
             return false;
           }
           skipped = true;
@@ -700,8 +753,9 @@ class SecureHttpClient {
   // connection mid-stream; 2 KB removed the stall. Stack-allocated in the
   // body readers, so kept modest.
   static constexpr size_t READ_CHUNK = 2048;
-  static constexpr size_t MAX_LINE = 4096;          // buffered header / chunk-size line cap
-  static constexpr size_t MAX_HEADER_BYTES = 8192;  // total response header budget
+  static constexpr size_t MAX_LINE = 4096;          // buffered line cap, including CR but excluding LF
+  static constexpr size_t MAX_HEADER_BYTES = 8192;  // status + headers, including all wire delimiters
+  static constexpr size_t MAX_HEADER_COUNT = 64;
 
   // Kept-alive connection state. _conn points at _secure or _plain while a
   // connection is held open, and null otherwise.
