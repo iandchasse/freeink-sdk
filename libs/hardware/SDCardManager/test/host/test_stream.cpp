@@ -73,6 +73,19 @@ int main() {
   assert(fakeSd::reads == 0 && fakeSd::closes == 0);
   assert(manager.begin());
 
+  for (const size_t size : {size_t(0), size_t(769), size_t(50000)}) {
+    reset(size);
+    const auto content = manager.readFile("/test");
+    assert(content.size() == size);
+    assert(std::equal(content.begin(), content.end(), fakeSd::data.begin(),
+                      [](char a, uint8_t b) { return static_cast<uint8_t>(a) == b; }));
+    assert(fakeSd::closes == 1);
+  }
+  reset(50001);
+  assert(manager.readFile("/test").empty());
+  assert(fakeSd::reads == 0 && fakeSd::closes == 1);
+  reset(8);
+
   fakeSd::openFails = true;
   assert(!manager.readFileToStream("/test", unopened));
   assert(fakeSd::reads == 0 && fakeSd::closes == 0);
