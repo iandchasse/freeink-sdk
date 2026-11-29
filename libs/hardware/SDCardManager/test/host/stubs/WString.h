@@ -1,18 +1,19 @@
 #pragma once
 
 #include <string>
+
 #include "Arduino.h"
 
 class String : public std::string {
  public:
   using std::string::string;
   String(const std::string& value) : std::string(value) {}
-  bool reserve(unsigned int capacity) {
-    std::string::reserve(capacity);
+  bool reserve(unsigned n) {
+    std::string::reserve(n);
     return true;
   }
-  bool concat(const char* text, unsigned int length) {
-    append(text, length);
+  bool concat(const char* s, unsigned n) {
+    append(s, n);
     return true;
   }
   bool endsWith(const char* suffix) const {
