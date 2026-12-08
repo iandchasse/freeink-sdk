@@ -21,8 +21,7 @@
 //     fingerprint. It reads whatever pins the ACTIVE profile carries, so it is
 //     safe on the S3 X4 Pro too, and on Silkscreen (the same half-duplex read on
 //     SDI, IO12).
-// The Silkscreen 3.68" variant (FREEINK_SILKSCREEN_368) is the one exception: its
-// controller is fixed in its profile, so it compiles no probe at all (see below).
+// Silkscreen variants with a fixed controller compile no probe (see below).
 #define FREEINK_XTEINK_C3 (FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3)
 #define FREEINK_XTEINK_DISPLAY_PROBE                                                             \
   (FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
@@ -35,13 +34,10 @@ namespace freeink {
 // =============================================================================
 // Silkscreen variants with a fixed controller: nothing to probe.
 // =============================================================================
-#if FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_750
+#if FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_750 || FREEINK_SILKSCREEN_576 || FREEINK_SILKSCREEN_450_UC8279
 
-// The profile fixes the controller: UC8279d for SILKSCREEN_368, UC8179 for SILKSCREEN_750.
-// Both have a forced probe policy with no verdict cache. Nothing is probed, so no probe
-// is compiled into this image: not the X3 stock VER read, not the two-pass VER/FLG/MTP read, no verdict cache.
-// A cold boot and a deep-sleep wake make no bus traffic for identification. The API keeps its shape for the
-// consumers that call it (the test firmware's panel page and main.cpp's log line).
+// The selected profile provides the controller for both cold boot and wake.
+// Keep the diagnostics API without touching the bus or caching a verdict.
 
 // Never probes: the profile's controller (PrimaryAssumed) with no bytes read.
 DisplayControllerVerdict detectXteinkDisplayController(uint8_t verBytes[5], uint8_t* flg) {
@@ -589,18 +585,23 @@ bool restoreCachedController() {
 }
 
 // DisplayProbeConfig::ultraChipController == UC8279: every UltraChip answer is a
-// UC8279. The variant keeps the raw LUT_VER, which picks the driver's tables:
+// UC8279. Keep raw LUT_VER for diagnostics. The X4 driver selects tables from it:
 // 0x02/0x03 the QY AA bank, 0x67 OTP only (no grayscale), anything else the
 // default (0x68 ZHX) bank.
 void promoteToUc8279(const uint8_t lutVer) {
   BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8279;
   BoardConfig::ACTIVE.displayControllerVariant = lutVer;
   if (!Serial) return;
+#if FREEINK_SILKSCREEN_426
+  Serial.printf("[%lu] [XTDET] promoted SSD1677 -> UC8279 (profile policy), LUT_VER=%02X; SE0450 B/W + X3 gray banks\n",
+                millis(), lutVer);
+#else
   const bool known = lutVer == 0x02 || lutVer == 0x03 || lutVer == 0x67 || lutVer == 0x68 || lutVer == 0x69;
   Serial.printf("[%lu] [XTDET] promoted SSD1677 -> UC8279 (profile policy), LUT_VER=%02X%s\n", millis(), lutVer,
                 !known           ? ", not a known UC8279 id: default tables (0x68 AA bank)"
                 : lutVer == 0x67 ? ", OTP-only"
                                  : "");
+#endif
 }
 #endif  // FREEINK_CAP_DISPLAY_PROBE_POLICY
 

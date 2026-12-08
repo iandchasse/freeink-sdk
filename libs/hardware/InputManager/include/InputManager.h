@@ -17,6 +17,9 @@
 #include <cstdint>
 
 #include "AdcLadderDecode.h"
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+#include "FrontBackConfirmChord.h"
+#endif
 
 class InputManager {
  public:
@@ -55,6 +58,12 @@ class InputManager {
 
   // Any button release edge since the previous update().
   bool wasAnyReleased() const;
+
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  // Physical Back+Confirm, held then fully released. One event per update().
+  bool wasBackConfirmChord() const { return frontBackConfirmChord.wasTriggered(); }
+  bool isFrontChordActive() const { return frontBackConfirmChord.blocksInput(); }
+#endif
 
   // True while a raw state change is still inside the debounce window (the last
   // raw sample differs from the committed state). A change only commits after
@@ -726,6 +735,10 @@ class InputManager {
   unsigned long ladderSampledAt = 0;
   bool ladderSampled = false;
   static constexpr unsigned long LADDER_MIN_POLL_MS = 5;  // decodes that count toward stability are >= 5 ms apart
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  bool frontWakeContactPending = false;
+  freeink::input_detail::FrontBackConfirmChord frontBackConfirmChord;
+#endif
 #endif
 
   static constexpr int NUM_BUTTONS_1 = 4;

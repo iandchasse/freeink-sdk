@@ -46,6 +46,10 @@ struct FakeSerial {
 };
 inline FakeSerial Serial;
 ''')
+    (root / "esp_system.h").write_text('''#pragma once
+#include <cassert>
+inline void esp_restart() { assert(false && "unexpected cached-controller restart"); }
+''')
     (root / "SPI.h").write_text('''#pragma once
 #include <cstdint>
 #define MSBFIRST 1
@@ -63,7 +67,15 @@ inline FakeSPI SPI;
     (root / "BoardConfig.h").write_text('''#pragma once
 namespace BoardConfig {
 inline bool isOnePage() { return false; }
-inline bool displayBusyPullUp() { return false; }
+inline bool displayBusyPullUp() {
+#if FREEINK_SILKSCREEN_450_UC8279
+ return true;
+#else
+ return false;
+#endif
+}
+inline struct { int displayController=0; } ACTIVE;
+inline const char* controllerPartName(int) { return "UC8279"; }
 }
 ''')
     (root / "driver/gpio.h").write_text('''#pragma once
@@ -101,9 +113,11 @@ inline int xSemaphoreTake(SemaphoreHandle_t, unsigned long timeout) {
  return 0;
 }
 ''')
-    exe = root / "test_bus"
-    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra",
-                    "-I"+str(root), "-I"+str(LIB / "src/bus"), str(HERE / "test_bus.cpp"),
-                    str(LIB / "src/bus/EpdBus.cpp"), "-o", str(exe)], check=True)
-    for mode in ("isr", "hook", "fallback"):
-        subprocess.run([str(exe), mode], check=True)
+    for profile, flags in (("default", []), ("external-uc8279", [
+            "-DFREEINK_SILKSCREEN_450_UC8279=1", "-DFREEINK_CAP_DISPLAY_PROBE_POLICY=1"])):
+        exe = root / ("test_bus_" + profile)
+        subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", *flags,
+                        "-I"+str(root), "-I"+str(LIB / "src/bus"), str(HERE / "test_bus.cpp"),
+                        str(LIB / "src/bus/EpdBus.cpp"), "-o", str(exe)], check=True)
+        for mode in ("isr", "hook", "fallback"):
+            subprocess.run([str(exe), mode], check=True)

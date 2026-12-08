@@ -27,7 +27,7 @@
 #if FREEINK_DRIVER_SSD1677
 #include "driver/Ssd1677Driver.h"
 #endif
-#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY
+#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY || FREEINK_SILKSCREEN_SSD2677_MONO
 #include "driver/Ssd2677Driver.h"
 #endif
 #if FREEINK_DRIVER_UC8253_X3
@@ -143,7 +143,10 @@ FreeInkDisplay::FreeInkDisplay(int8_t, int8_t, int8_t, int8_t, int8_t, int8_t)
       frameBufferActive(nullptr)
 #endif
 {
-#if FREEINK_SILKSCREEN_368
+#if FREEINK_SILKSCREEN_450_UC8279
+  // Reuse the X3 driver's frame-lifetime contract, retaining the 800x480 board geometry.
+  _panelSel = PanelSel::X3;
+#elif FREEINK_SILKSCREEN_368
   // The Silkscreen 3.68" image links the X3's UC8279d driver and no other panel driver, and
   // has no X3 board for a consumer to detect (setDisplayX3() is called on a detected X3, and
   // there is none on an S3): the panel is the X3's from construction. Without it the
@@ -180,6 +183,11 @@ void FreeInkDisplay::setDisplayM5PaperColor() {
 }
 
 void FreeInkDisplay::selectDriver() {
+#if FREEINK_SILKSCREEN_426
+  // Keep 800x480 geometry while selecting the UC8279 driver's frame-lifetime contract.
+  _panelSel =
+      BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279 ? PanelSel::X3 : PanelSel::X4;
+#endif
   // Selection is purely _panelSel + the linked FREEINK_DRIVER_* set — no device
   // names. Multi-driver C3 builds pick X3 vs X4 via setDisplayX3(); single-driver
   // builds (M5/Murphy/Silkscreen/LilyGo) fall through to the one linked driver below.
@@ -212,6 +220,12 @@ void FreeInkDisplay::selectDriver() {
 #endif
     case PanelSel::X4:
     default:
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+      if (BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::SSD2677) {
+        _driver = &ssd2677Driver();
+        break;
+      }
+#endif
 #if FREEINK_DRIVER_UC8179_750
       if (BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8179) {
         _driver = &gdey075t7Driver();

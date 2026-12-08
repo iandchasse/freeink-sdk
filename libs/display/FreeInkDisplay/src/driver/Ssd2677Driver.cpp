@@ -2,12 +2,14 @@
 
 #include <BoardConfig.h>
 
-#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY
+#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY || FREEINK_SILKSCREEN_SSD2677_MONO
 
 #include <cstring>
 
-#include "../lut/Ssd2677Luts.h"
 #include "esp_heap_caps.h"
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
+#include "../lut/Ssd2677Luts.h"
+#endif
 
 namespace freeink {
 namespace {
@@ -20,6 +22,23 @@ struct InitCmd {
   uint8_t data[9];
 };
 
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+// GDEH0576T81 reference timing; the experimental 4.5-inch test adapts the geometry.
+constexpr uint16_t WIDTH = BoardConfig::DEFAULT_DEVICE.displayWidth;
+constexpr uint16_t HEIGHT = BoardConfig::DEFAULT_DEVICE.displayHeight;
+constexpr uint8_t OTP_FULL_ROOM = 0xF1;
+constexpr InitCmd kSilkscreenMonoInit[] = {
+    {0x00, 2, 0, false, {0x2F, 0x0E}},
+    {0x06, 4, 0, false, {0x0F, 0x8B, 0x9C, 0xC1}},
+    {0xE7, 1, 0, false, {0xC1}},
+    {0x30, 1, 0, false, {0x08}},
+    {0x50, 1, 0, false, {0x77}},
+    {0x61, 4, 0, false, {WIDTH >> 8, WIDTH & 0xFF, HEIGHT >> 8, HEIGHT & 0xFF}},
+    {0x62, 8, 0, false, {0x98, 0x98, 0x98, 0x75, 0xCA, 0xB2, 0x98, 0x7E}},
+    {0x65, 4, 0, false, {0x00, 0x00, 0x00, 0x00}},
+    {0xE9, 1, 0, true, {0x01}},
+};
+#else
 // SE0400NQW47 init list (stock table at DROM 0x3c8246b4, run by FUN_4200b868).
 constexpr InitCmd kPiccoInit[] = {
     {0x00, 2, 10, false, {0x27, 0x09}},
@@ -72,6 +91,7 @@ bool isSticky() {
   return false;
 #endif
 }
+#endif  // FREEINK_SILKSCREEN_SSD2677_MONO
 
 constexpr uint8_t CMD_DATA = 0x10;
 constexpr uint8_t CMD_LUT = 0x20;
@@ -132,6 +152,15 @@ PanelGeometry Ssd2677Driver::geometry() const {
 }
 
 void Ssd2677Driver::initPanel(EpdBus& bus) {
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  _initialized = false;
+  _needsPowerOn = true;
+  _needsInitialFull = true;
+  delay(20);
+  bus.reset();
+  const auto& list = kSilkscreenMonoInit;
+  const size_t count = sizeof(kSilkscreenMonoInit) / sizeof(kSilkscreenMonoInit[0]);
+#else
   if (isSticky()) {
     // Stock reset: RST low 20 ms, then 10 ms before talking to the panel.
     const int8_t rst = bus.pins().rst;
@@ -142,9 +171,14 @@ void Ssd2677Driver::initPanel(EpdBus& bus) {
   } else {
     bus.reset();
   }
-  bus.waitBusy(" SSD2677 reset");
   const InitCmd* list = isSticky() ? kStickyInit : kPiccoInit;
-  const size_t count = isSticky() ? sizeof(kStickyInit) / sizeof(kStickyInit[0]) : sizeof(kPiccoInit) / sizeof(kPiccoInit[0]);
+  const size_t count =
+      isSticky() ? sizeof(kStickyInit) / sizeof(kStickyInit[0]) : sizeof(kPiccoInit) / sizeof(kPiccoInit[0]);
+#endif
+  bus.waitBusy(" SSD2677 reset");
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  if (bus.isBusy()) return;
+#endif
   for (size_t i = 0; i < count; ++i) {
     const InitCmd& c = list[i];
     bus.cmd(c.cmd);
@@ -156,10 +190,15 @@ void Ssd2677Driver::initPanel(EpdBus& bus) {
   // wait for init tables without a per-command wait on their last entry.
   if (!list[count - 1].waitBusy) bus.waitBusy(" SSD2677 init");
   _needsPowerOn = true;
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  _initialized = !bus.isBusy();
+#else
   _latchedWaveform = 0;
   _imageRetained = false;
+#endif
 }
 
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
 // Sticky: select the OTP waveform for the next frame (stock
 // ssd2677_latch_*_waveform). Stock re-runs reset + init whenever the waveform
 // changes, then latches it before the frame data.
@@ -174,15 +213,20 @@ void Ssd2677Driver::latchOtpWaveform(EpdBus& bus, uint8_t code) {
   delay(10);
   _latchedWaveform = code;
 }
+#endif
 
 void Ssd2677Driver::begin(EpdBus& bus) {
   initPanel(bus);
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
   const PanelGeometry g = geometry();
   _textAa.allocate(true, g.widthBytes, g.height);
+  _grayPending = _grayMaskReady = false;
+#endif
 
   _needsInitialFull = true;
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
   _glassUnknown = true;
-  _grayPending = _grayMaskReady = false;
+#endif
   // Retained old-plane: this panel takes old+new as one 2bpp burst, so the old
   // plane must exactly equal what is physically on the glass. The host can't
   // supply it — CrossPoint builds single-buffer (EINK_DISPLAY_SINGLE_BUFFER_MODE),
@@ -196,6 +240,54 @@ void Ssd2677Driver::begin(EpdBus& bus) {
 
 void Ssd2677Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
   (void)prev;  // unused: single-buffer host passes null; we track our own old plane
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  (void)turnOff;
+  if (!fb || bus.isBusy()) return;
+  if (!_initialized) initPanel(bus);
+  if (!_initialized) return;
+
+  const bool fast = mode == RefreshMode::Fast && !_needsInitialFull && _old;
+  const uint8_t otpMode = fast ? 0x00 : 0x02;
+  bus.cmd(0x50);
+  bus.data(fast ? 0x97 : 0x77);  // floating border for differential, white for full
+  bus.cmd(0xE0);
+  bus.data(otpMode);
+  if (!fast) {
+    bus.cmd(0xE6);
+    bus.data(OTP_FULL_ROOM);
+  }
+  bus.cmd(0xA5);
+  delay(2);
+
+  powerOn(bus);
+  if (bus.isBusy()) {
+    resetAfterTimeout(bus);
+    return;
+  }
+  const uint8_t window[] = {0,
+                            0,
+                            (WIDTH - 1) >> 8,
+                            (WIDTH - 1) & 0xFF,
+                            0,
+                            0,
+                            (HEIGHT - 1) >> 8,
+                            (HEIGHT - 1) & 0xFF,
+                            static_cast<uint8_t>(fast)};
+  bus.cmdData(0x83, window, sizeof(window));
+  sendPacked(bus, fast ? _old : fb, fb);
+#if FREEINK_DIAGNOSTICS
+  bus.noteRefresh(static_cast<uint8_t>(fast ? RefreshMode::Fast : RefreshMode::Full), otpMode, false, true, false);
+#endif
+  powerAndRefresh(bus, false);
+  if (bus.isBusy()) {
+    resetAfterTimeout(bus);
+    return;
+  }
+  powerOffBetweenFrames(bus);
+  if (!_initialized) return;
+  if (_old) memcpy(_old, fb, geometry().bufferSize);
+  _needsInitialFull = false;
+#else
   _textAa.invalidate();
   _imageRetained = false;
   // First paint after init clears the panel with the full waveform (stock forces
@@ -269,6 +361,7 @@ void Ssd2677Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev,
   refreshWith(bus, mode == RefreshMode::Fast ? fastLut : lut_picco_se0400_full, !keepPower);
   if (_old) memcpy(_old, fb, size);  // new becomes old for the next frame
   _needsInitialFull = false;
+#endif
 }
 
 void Ssd2677Driver::sendPacked(EpdBus& bus, const uint8_t* hi, const uint8_t* lo, bool exclusive) {
@@ -276,7 +369,11 @@ void Ssd2677Driver::sendPacked(EpdBus& bus, const uint8_t* hi, const uint8_t* lo
   static uint8_t chunk[1024];
   // The Sticky panel scans rows bottom-to-top relative to the framebuffer
   // (stock mirrors in software); the Picco takes them in order.
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  constexpr bool reversed = false;
+#else
   const bool reversed = isSticky();
+#endif
   bus.cmd(CMD_DATA);
   auto txn = bus.beginTxn();
   uint16_t n = 0;
@@ -299,9 +396,18 @@ void Ssd2677Driver::sendPacked(EpdBus& bus, const uint8_t* hi, const uint8_t* lo
 
 void Ssd2677Driver::powerOffBetweenFrames(EpdBus& bus) {
   if (_needsPowerOn) return;
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  if (bus.isBusy()) return;
+#endif
   bus.cmd(CMD_POWER_OFF);
   bus.data(0x00);
   bus.waitBusy(" SSD2677 power off");
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  if (bus.isBusy()) {
+    resetAfterTimeout(bus);
+    return;
+  }
+#endif
   _needsPowerOn = true;
 }
 
@@ -321,6 +427,18 @@ void Ssd2677Driver::powerAndRefresh(EpdBus& bus, bool turnOff) {
   if (turnOff) powerOffBetweenFrames(bus);
 }
 
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+void Ssd2677Driver::resetAfterTimeout(EpdBus& bus) {
+  bus.reset();  // returns the controller to its analog-off state
+  _initialized = false;
+  _needsPowerOn = true;
+  _needsInitialFull = true;
+}
+
+void Ssd2677Driver::displayGray(EpdBus& bus, const uint8_t*, bool turnOff, const unsigned char*, bool) {
+  if (turnOff) powerOffBetweenFrames(bus);
+}
+#else
 void Ssd2677Driver::refreshWith(EpdBus& bus, const unsigned char* lut, bool turnOff) {
   bus.cmd(CMD_LUT);
   bus.data(lut, LUT_LEN);
@@ -520,10 +638,20 @@ void Ssd2677Driver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
   // A skipped text pass still owes the caller its deferred B/W page.
   if (_textAa.active()) display(bus, bw ? bw : _textAa.base(), nullptr, RefreshMode::Fast, true);
 }
+#endif  // FREEINK_SILKSCREEN_SSD2677_MONO
 
 void Ssd2677Driver::deepSleep(EpdBus& bus) {
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
   _textAa.invalidate();
+#endif
   powerOffBetweenFrames(bus);
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  _initialized = false;
+  if (bus.isBusy()) {
+    resetAfterTimeout(bus);
+    if (bus.isBusy()) return;
+  }
+#endif
   // Stock (FUN_4200b608): 0x07 with the 0xA5 check code.
   bus.cmd(CMD_DEEP_SLEEP);
   bus.data(0xA5);
@@ -538,4 +666,4 @@ PanelDriver& ssd2677Driver() {
 
 }  // namespace freeink
 
-#endif  // FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY
+#endif  // FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY || FREEINK_SILKSCREEN_SSD2677_MONO

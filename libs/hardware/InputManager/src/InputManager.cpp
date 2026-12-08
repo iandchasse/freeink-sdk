@@ -7,6 +7,11 @@
 
 #include "MultiTouchGestureMath.h"
 
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
+#endif
+
 #if FREEINK_CAP_ADC_LADDERS
 #include <driver/gpio.h>
 #include <esp_system.h>
@@ -335,6 +340,17 @@ void InputManager::begin(const bool startTouch) {
   }
 
   if (BoardConfig::hasAdcLadders()) {
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+    // EXT1 left the front ladder pad in RTC mode. Return it to the ADC owner.
+    const int8_t wakePin = BoardConfig::ACTIVE.adcLadders.ladders[0].pin;
+    frontWakeContactPending = wakePin >= 0 && esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                              esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 &&
+                              (esp_sleep_get_ext1_wakeup_status() & (1ULL << wakePin));
+    if (wakePin >= 0) {
+      gpio_hold_dis(static_cast<gpio_num_t>(wakePin));
+      rtc_gpio_deinit(static_cast<gpio_num_t>(wakePin));
+    }
+#endif
     freeink::adc::setAttenuation(ADC_11db);
 #if FREEINK_CAP_ADC_LADDERS
     if (BoardConfig::powerPolicy().ladderPresenceProbe) applyLadderPresence();
@@ -594,6 +610,15 @@ uint8_t InputManager::getAdcLadderState() {
       sampleAdcLadder(ladder.pin, cfg.oversample, raw, mv);
       const int decoded = freeink::input_detail::decodeAdcLadder(ladder.keys, ladder.count, mv, raw, cfg.releasedMinMv);
       ladderDebounce[i].update(decoded, cfg.stableSamples);
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+      if (i == 0 && !frontWakeContactPending) {
+        const auto& front = ladderDebounce[0];
+        const bool released = front.candidate == freeink::input_detail::ADC_LADDER_RELEASED &&
+                              front.run >= (cfg.stableSamples == 0 ? 1 : cfg.stableSamples);
+        frontBackConfirmChord.sample(freeink::input_detail::FrontBackConfirmChord::matches(mv, decoded, raw), released,
+                                     now);
+      }
+#endif
 #if FREEINK_ADC_LADDER_TRACE
       static int lastTraceMv[2] = {-1000, -1000};
       if (absInt(mv - lastTraceMv[i]) > 20) {
@@ -606,6 +631,19 @@ uint8_t InputManager::getAdcLadderState() {
     const int committed = ladderDebounce[i].committed;
     if (committed >= 0 && committed < 8) state |= static_cast<uint8_t>(1u << committed);
   }
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  if (frontWakeContactPending) {
+    frontBackConfirmChord.reset();
+    // Keep sampling until release is stable; publish neither wake press nor release.
+    const auto& front = ladderDebounce[0];
+    if (front.candidate == freeink::input_detail::ADC_LADDER_RELEASED &&
+        front.run >= (cfg.stableSamples == 0 ? 1 : cfg.stableSamples)) {
+      frontWakeContactPending = false;
+    }
+    return 0;
+  }
+  if (frontBackConfirmChord.blocksInput()) return 0;
+#endif
   return state;
 #else
   return 0;
@@ -985,6 +1023,9 @@ void InputManager::updateDigitalTwoButton(const unsigned long currentTime) {
 
 void InputManager::update() {
   const unsigned long currentTime = millis();
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  frontBackConfirmChord.beginFrame();
+#endif
 
   pressedEvents = 0;
   releasedEvents = 0;
@@ -1025,6 +1066,15 @@ void InputManager::update() {
       applyStateChange(state, currentTime);
     }
   }
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  if (frontBackConfirmChord.blocksInput()) {
+    // Suppress the constituents, including a release delayed by the outer debounce.
+    if (currentState != 0) applyStateChange(0, currentTime);
+    lastState = 0;
+    pressedEvents = releasedEvents = 0;
+    lastDebounceTime = currentTime;
+  }
+#endif
 }
 
 void InputManager::updateToggleSwitch(const unsigned long now) {

@@ -1,6 +1,8 @@
 #pragma once
 
-// UC8279d panel driver — Xteink X3, newer production run (792x528 B/W).
+#include <BoardConfig.h>
+
+// UC8279d panel driver — Xteink X3 (792x528) and Silkscreen UC8279 (800x480).
 // UltraChip UC8279d ("d_B" silicon, TFT-module variant), driven in KW mode
 // with EXTERNAL/custom LUTs (PSR REG=1): 1-bpp differential, DTM1 (0x10) = OLD
 // plane, DTM2 (0x13) = NEW plane.
@@ -20,6 +22,8 @@
 //   - kUc8279X3_BwDu  : B/W fast (DU) waveform  (5 x 43, command-prefixed)
 //   - CDI 0x97 first refresh / 0xD7 later; DU adds E0=02, E5=5A.
 // XTF_AA / XTH4 banks supply overlay and absolute grayscale respectively.
+// Silkscreen's 800x480 path substitutes the manufacturer initialization and B/W
+// banks in Uc8279Silkscreen450.h, retaining these gray banks and frame lifetime.
 //
 // BUSY_N: low while busy (PON/DRF/POF all flag), same two-phase shape as the
 // UC8253 X3 — reuses BusyPolarity::X3TwoPhase and the async start/finish split.
@@ -49,6 +53,7 @@ class Uc8279Driver : public PanelDriver {
   void requestResync(uint8_t settlePasses) override;
   void skipInitialResync() override;
 
+#if !FREEINK_SILKSCREEN_UC8279_800 || FREEINK_SILKSCREEN_UC8279_AA
   // --- 4-level grayscale / anti-aliasing (mirrors the UC8253 X3 sibling) ---
   // Two 1bpp planes (LSB -> DTM1/old, MSB -> DTM2/new) encode 4 levels; the
   // external XTF_AA LUT bank resolves them. displayGrayscaleBase / precondition
@@ -77,8 +82,20 @@ class Uc8279Driver : public PanelDriver {
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) override;
   void grayscaleRevert(EpdBus& bus, const uint8_t* fb) override;
+#endif
 
  private:
+  bool panelFaulted() const {
+#if FREEINK_SILKSCREEN_UC8279_800
+    return _panelFaulted;
+#else
+    return false;
+#endif
+  }
+#if FREEINK_SILKSCREEN_UC8279_800
+  void stopPanel(EpdBus& bus, const char* stage);
+  bool _panelFaulted = false;
+#endif
   void initController(EpdBus& bus);
   // Replay a {cmd, len, data...} register script (kUc8279X3_Init).
   void sendScript(EpdBus& bus, const uint8_t* script, uint16_t len);
@@ -90,7 +107,7 @@ class Uc8279Driver : public PanelDriver {
   void loadRawBank(EpdBus& bus, const uint8_t (*bank)[49]);
   // Blocking PON -> DRF -> wait (-> POF) used by the grayscale paths.
   void triggerGrayRefresh(EpdBus& bus, bool turnOff);
-  // Enter the full 792x528 PTL partial window (PTIN + PTL). ALL RAM plane writes
+  // Enter the profile's full PTL partial window (PTIN + PTL). ALL RAM plane writes
   // and refreshes must run in this window: normal mode addresses the controller's
   // 800x600 frame (100-byte rows) and misaligns our 99-byte-row planes. The B/W
   // path is implicitly windowed (init leaves this PTL set + displayStart's PTIN);

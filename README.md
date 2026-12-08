@@ -215,10 +215,13 @@ reports whether this boot probed, reused the cached verdict or was forced. An
 UltraChip `BUSY_N` gets the internal pull-up while awake (`DisplayPins::busyPullUp`)
 where an SSD1677 `BUSY` gets the pull-down, and neither is held into deep sleep.
 The NVS step above decides only on an X4 Classic; on every other board, Silkscreen
-included, an `hw_calib` value is only logged and the probe decides. The custom panel
-runs the X4 Pro's `Uc8279X4Config` (addressed 800×600, visible rows from gate 120);
-a panel addressed differently gets its own config through
-`-DFREEINK_UC8279_X4_CONFIG` (step 2 of [Adding a new device](#adding-a-new-device)).
+included, an `hw_calib` value is only logged and the probe decides. Silkscreen's
+800×480 UC8279 path uses `Uc8279Driver` with manufacturer initialization and
+external B/W waveforms, a zero-origin window, bottom-first uploads, 10 MHz SPI
+and X3 grayscale/AA banks. The raw variant is diagnostic on this path; it does
+not select X4 waveform tables. `Uc8279X4Config` and
+`-DFREEINK_UC8279_X4_CONFIG` still apply to the other X4-family boards, not
+Silkscreen. The bare and bonded SE0450 panels use the same Silkscreen recipe.
 
 **Silkscreen with the X3's 3.68" panel** (`-DSILKSCREEN_PANEL_368=1`: the same
 device and `Board::Silkscreen`, a different panel family) swaps the panel side of

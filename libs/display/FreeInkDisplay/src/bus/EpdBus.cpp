@@ -71,15 +71,10 @@ void boardEpdReset(bool high) {
 #endif
 }
 
-// The X3 UC8279d driver's X3TwoPhase BUSY_N idles HIGH like the UC81xx X4 drivers' UcIdleHigh,
-// and Silkscreen has no external pull on that line. On the 3.68" variant, which links that driver
-// on a board with the display-probe policy, it gets UcIdleHigh's internal pull-up while awake
-// (DisplayPins::busyPullUp): an unseated or missing panel then reads idle, and its waits end
-// where a floating line would run each to its 30 s ceiling. The variant caches no controller,
-// so it gets no cached-controller check below. The rule is keyed on the variant itself: the C3
-// X3 and every other build keep X3TwoPhase a bare INPUT, and the lines below are the ones those
-// builds always had.
-#define FREEINK_EPD_X3_BUSY_N (FREEINK_SILKSCREEN_368 && FREEINK_CAP_DISPLAY_PROBE_POLICY)
+// Silkscreen's external-waveform UC8279d paths need a BUSY_N pull-up; the board
+// has no external pull. C3 X3 and other boards keep their existing input mode.
+#define FREEINK_EPD_X3_BUSY_N \
+  ((FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_450_UC8279) && FREEINK_CAP_DISPLAY_PROBE_POLICY)
 
 #if FREEINK_CAP_DISPLAY_PROBE_POLICY
 // The bound on the idle check below: the X3 stock protocol's bounded BUSY wait

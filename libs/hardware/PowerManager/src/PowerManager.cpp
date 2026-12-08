@@ -23,13 +23,24 @@
 
 namespace freeink {
 namespace {
-int8_t powerPin() { return BoardConfig::ACTIVE.input.power; }
-bool powerActiveHigh() { return BoardConfig::ACTIVE.input.powerActiveHigh; }
-// Input mode for the power pin: the pull opposite its active level, or none when
-// the board biases the pin externally (InputPins::powerExternalPull).
-uint8_t powerPinMode() {
-  if (BoardConfig::ACTIVE.input.powerExternalPull) return INPUT;
-  return powerActiveHigh() ? INPUT_PULLDOWN : INPUT_PULLUP;
+int8_t wakePin() {
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  return BoardConfig::ACTIVE.adcLadders.ladders[0].pin;
+#else
+  return BoardConfig::ACTIVE.input.power;
+#endif
+}
+bool wakeActiveHigh() {
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
+  return false;
+#else
+  return BoardConfig::ACTIVE.input.powerActiveHigh;
+#endif
+}
+// ADC ladder wake uses its external pull-up; other boards keep their power-pin bias.
+uint8_t wakePinMode() {
+  if (BoardConfig::ACTIVE.input.powerExternalPull || FREEINK_SILKSCREEN_FRONT_KEYS_ONLY) return INPUT;
+  return wakeActiveHigh() ? INPUT_PULLDOWN : INPUT_PULLUP;
 }
 
 // Records a deepSleep() abort (see deepSleep()) across the esp_restart() that
@@ -50,13 +61,14 @@ constexpr uint32_t RELEASE_WAKE_MAGIC = 0x52454c57;  // 'RELW'
 // Guards the consecutive abnormal-reset count (countAbnormalResets()).
 constexpr uint32_t ABNORMAL_RESETS_MAGIC = 0x41425253;  // 'ABRS'
 
-// The power pin as a deep-sleep wake input: the pull opposite its active level,
+// The selected button as a deep-sleep wake input: the pull opposite its active level,
 // or both pulls off in the digital and the RTC domain when the board biases the
 // pin itself (the RTC pad is what ext1 samples).
-void preparePowerPinForSleep(const int8_t pin) {
-  pinMode(pin, powerPinMode());
+void prepareWakePinForSleep(const int8_t pin) {
+  pinMode(pin, wakePinMode());
 #if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
-  if (BoardConfig::ACTIVE.input.powerExternalPull && rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(pin))) {
+  if ((BoardConfig::ACTIVE.input.powerExternalPull || FREEINK_SILKSCREEN_FRONT_KEYS_ONLY) &&
+      rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(pin))) {
     rtc_gpio_pullup_dis(static_cast<gpio_num_t>(pin));
     rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(pin));
   }
@@ -106,13 +118,15 @@ void PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
   // holds; a pin without an external resistor otherwise floats and wakes at random.
   //
   // Silkscreen: a power pin the board biases itself (InputPins::powerExternalPull:
-  // IO18 has R62 and R76) is left as preparePowerPinForSleep() set it, with both RTC
+  // IO18 has R62 and R76) is left as prepareWakePinForSleep() set it, with both RTC
   // pulls off. An internal pull in parallel would move the pressed level to 2.50 V
   // against VIH 2.475 V (pull-down) or the released level to 2.28 V (pull-up), and
   // keeping RTC_PERIPH on is a power-domain override the sleep floor does not carry
   // (POWER.md ZD-01, PB-02; scripts/check_sleep_wake_sources.sh). Boards that bias
-  // nothing themselves take the code below as upstream has it.
-  const int8_t biasedPin = BoardConfig::ACTIVE.input.powerExternalPull ? powerPin() : int8_t(-1);
+  // nothing themselves take the code below as upstream has it. The four-front-key
+  // profiles use IO1's ladder pull-up and need the same no-pull/no-domain-override path.
+  const int8_t biasedPin =
+      (BoardConfig::ACTIVE.input.powerExternalPull || FREEINK_SILKSCREEN_FRONT_KEYS_ONLY) ? wakePin() : int8_t(-1);
   if (biasedPin >= 0 && gpioMask == (1ULL << biasedPin)) return;
 #if SOC_PM_SUPPORT_RTC_PERIPH_PD
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
@@ -138,21 +152,21 @@ void PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
 }
 
 bool PowerManager::armPowerButtonWakeup() {
-  const int8_t pin = powerPin();
+  const int8_t pin = wakePin();
   if (pin < 0) return false;
   // Hold the idle level with the opposite pull so the line is defined in sleep,
   // unless the board's own pull already defines it.
-  preparePowerPinForSleep(pin);
-  armWakeOnPins(1ULL << pin, /*wakeLow=*/!powerActiveHigh());
+  prepareWakePinForSleep(pin);
+  armWakeOnPins(1ULL << pin, /*wakeLow=*/!wakeActiveHigh());
   return true;
 }
 
 bool PowerManager::waitForPowerButtonRelease() {
-  const int8_t pin = powerPin();
+  const int8_t pin = wakePin();
   if (pin < 0) return true;
-  const bool activeHigh = powerActiveHigh();
+  const bool activeHigh = wakeActiveHigh();
 
-  pinMode(pin, powerPinMode());
+  pinMode(pin, wakePinMode());
   const int pressedLevel = activeHigh ? HIGH : LOW;
   const uint16_t maxMs = BoardConfig::powerPolicy().releaseWaitMaxMs;
   const uint32_t start = millis();
@@ -298,11 +312,12 @@ void driveLevel(const int8_t pin, const uint8_t level) {
 bool PowerManager::sleepPanelWithoutDriver() {
   const BoardConfig::DisplayPins& d = BoardConfig::ACTIVE.display;
   const BoardConfig::DisplayController controller = BoardConfig::ACTIVE.displayController;
-  // An UltraChip panel that a DisplayProbeConfig board's probe picked takes its own
-  // deep-sleep command; BUSY_N is LOW while busy.
-  const bool ultraChip = FREEINK_CAP_DISPLAY_PROBE_POLICY && (controller == BoardConfig::DisplayController::UC8279 ||
-                                                              controller == BoardConfig::DisplayController::UC8179);
-  if ((controller != BoardConfig::DisplayController::SSD1677 && !ultraChip) || d.powerEnable >= 0 || d.rst < 0 ||
+  // UC81xx and the GDEH0576T81 SSD2677 use DSLP with active-low BUSY.
+  const bool usesDslp =
+      FREEINK_CAP_DISPLAY_PROBE_POLICY &&
+      (controller == BoardConfig::DisplayController::UC8279 || controller == BoardConfig::DisplayController::UC8179 ||
+       (FREEINK_SILKSCREEN_SSD2677_MONO && controller == BoardConfig::DisplayController::SSD2677));
+  if ((controller != BoardConfig::DisplayController::SSD1677 && !usesDslp) || d.powerEnable >= 0 || d.rst < 0 ||
       d.cs < 0 || d.sclk < 0 || d.mosi < 0 || d.dc < 0) {
     return false;
   }
@@ -311,12 +326,13 @@ bool PowerManager::sleepPanelWithoutDriver() {
   constexpr uint8_t UC81XX_DEEP_SLEEP = 0x07;        // DSLP
   constexpr uint8_t UC81XX_DEEP_SLEEP_CHECK = 0xA5;  // its check code
   constexpr uint32_t RESET_LOW_MS = 10;
+#if FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_450_UC8279
+  // Match Uc8279Driver::begin(): the bus's 10 ms reset settle plus 50 ms extra.
+  constexpr uint32_t RESET_SETTLE_MS = 60;
+#elif FREEINK_SILKSCREEN_426
+  const uint32_t RESET_SETTLE_MS = controller == BoardConfig::DisplayController::UC8279 ? 60 : 10;
+#else
   constexpr uint32_t RESET_SETTLE_MS = 10;
-#if FREEINK_SILKSCREEN_368
-  // The 3.68" variant's panel is the X3's UC8279d, fixed in its profile and not probed: its driver takes
-  // 60 ms after the reset releases (EpdBus::reset()'s 10 ms and the extra 50 ms of Uc8279Driver::begin()),
-  // not the X4 UltraChip's 10.
-  constexpr uint32_t X3_RESET_SETTLE_MS = 60;
 #endif
   constexpr uint32_t BUSY_WAIT_MAX_MS = 100;
   driveLevel(d.cs, HIGH);
@@ -329,16 +345,13 @@ bool PowerManager::sleepPanelWithoutDriver() {
   digitalWrite(d.rst, LOW);
   delay(RESET_LOW_MS + 1);
   digitalWrite(d.rst, HIGH);
-#if FREEINK_SILKSCREEN_368
-  delay(X3_RESET_SETTLE_MS + 1);
-#else
   delay(RESET_SETTLE_MS + 1);
-#endif
   if (d.busy >= 0) {
     const uint32_t start = millis();
-    if (ultraChip) {
+    if (usesDslp) {
       pinMode(d.busy, BoardConfig::displayBusyPullUp() ? INPUT_PULLUP : INPUT);
       while (digitalRead(d.busy) == LOW && millis() - start < BUSY_WAIT_MAX_MS) delay(1);
+      if (FREEINK_SILKSCREEN_SSD2677_MONO && digitalRead(d.busy) == LOW) return false;
     } else {
       pinMode(d.busy, d.busyPullDown ? INPUT_PULLDOWN : INPUT);
       while (digitalRead(d.busy) == HIGH && millis() - start < BUSY_WAIT_MAX_MS) delay(1);
@@ -350,9 +363,9 @@ bool PowerManager::sleepPanelWithoutDriver() {
   const auto mosi = static_cast<gpio_num_t>(d.mosi);
   gpio_set_level(cs, 0);
   gpio_set_level(dc, 0);
-  bitBangByte(sclk, mosi, ultraChip ? UC81XX_DEEP_SLEEP : SSD1677_DEEP_SLEEP);
+  bitBangByte(sclk, mosi, usesDslp ? UC81XX_DEEP_SLEEP : SSD1677_DEEP_SLEEP);
   gpio_set_level(dc, 1);
-  bitBangByte(sclk, mosi, ultraChip ? UC81XX_DEEP_SLEEP_CHECK : SSD1677_DEEP_SLEEP_MODE_2);
+  bitBangByte(sclk, mosi, usesDslp ? UC81XX_DEEP_SLEEP_CHECK : SSD1677_DEEP_SLEEP_MODE_2);
   gpio_set_level(cs, 1);
   gpio_set_level(mosi, 0);
   gpio_set_level(dc, 0);
@@ -376,7 +389,7 @@ void PowerManager::deepSleep() {
   // Record the abort (RTC_NOINIT_ATTR survives the reset below) so the next
   // boot can report it via takeAbortedSleepInfo(), then reset for real via
   // esp_restart() -- itself [[noreturn]], satisfying this function's contract.
-  const int8_t pin = powerPin();
+  const int8_t pin = wakePin();
   abortedSleepRecord.aborted = true;
   abortedSleepRecord.wakeupCause = static_cast<int>(esp_sleep_get_wakeup_cause());
   abortedSleepRecord.wakePinLevel = pin >= 0 ? digitalRead(pin) : -1;
@@ -393,13 +406,13 @@ void PowerManager::deepSleepUntilPowerButton() {
     gpio_hold_en(static_cast<gpio_num_t>(powerPinCheckResult.pin));
   }
 #endif
-  const int8_t pin = powerPin();
+  const int8_t pin = wakePin();
   if (!waitForPowerButtonRelease() && pin >= 0) {
     // Still pressed after PowerConfig::releaseWaitMaxMs (a stuck key, a press in
     // a bag): sleep until the release rather than spin here, and let that wake go
     // straight back to sleep (takeReleaseWake()).
-    preparePowerPinForSleep(pin);
-    armWakeOnPins(1ULL << pin, /*wakeLow=*/powerActiveHigh());
+    prepareWakePinForSleep(pin);
+    armWakeOnPins(1ULL << pin, /*wakeLow=*/wakeActiveHigh());
     releaseWakeMagic = RELEASE_WAKE_MAGIC;
     deepSleep();
   }
@@ -410,7 +423,7 @@ void PowerManager::deepSleepUntilPowerButton() {
 
 #if FREEINK_CAP_POWER_POLICY
 PowerManager::PowerPinCheck PowerManager::checkPowerPinIdle() {
-  const int8_t pin = powerPin();
+  const int8_t pin = BoardConfig::ACTIVE.input.power;
   if (!BoardConfig::powerPolicy().powerPinIdleCheck || pin < 0 || esp_reset_reason() == ESP_RST_DEEPSLEEP) {
     return powerPinCheckResult;
   }
@@ -446,7 +459,7 @@ PowerManager::PowerPinCheck PowerManager::checkPowerPinIdle() {
     BoardConfig::ACTIVE.input.power = BoardConfig::PIN_UNASSIGNED;
   } else {
     powerPinCheckResult.idle = lastDefined == probe::PinLevel::High ? PowerPinIdle::High : PowerPinIdle::Low;
-    pinMode(pin, powerPinMode());
+    pinMode(pin, wakePinMode());
   }
   return powerPinCheckResult;
 }

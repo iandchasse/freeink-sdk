@@ -29,6 +29,7 @@ HEADER = INCLUDE / "BoardConfig.h"
 SILK = ["-DFREEINK_DEVICE_SILKSCREEN=1"]
 V368 = SILK + ["-DSILKSCREEN_PANEL_368=1"]
 V750 = SILK + ["-DSILKSCREEN_PANEL_750=1"]
+V576 = SILK + ["-DSILKSCREEN_PANEL_576=1"]
 PROBE = "SILKSCREEN_DISPLAY_CONTROLLER"
 
 TU = "#include <BoardConfig.h>\nint main() { return BoardConfig::ACTIVE.displayWidth; }\n"
@@ -44,6 +45,51 @@ class Case:
 
 
 CASES = [
+    Case("4.5-inch UC8279 AA", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=1", "-DSILKSCREEN_PANEL_450_UC8279_AA=1"],
+         tu='static_assert(FREEINK_SILKSCREEN_450_UC8279_AA && FREEINK_DRIVER_UC8279);\n'
+            'static_assert(BoardConfig::DEFAULT_DEVICE.displayWidth == 800 && BoardConfig::DEFAULT_DEVICE.displayHeight == 480);\n'),
+    Case("4.5-inch UC8279 AA invalid selector", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=1", "-DSILKSCREEN_PANEL_450_UC8279_AA=2"],
+         refused="Silkscreen 4.5-inch UC8279 AA selector must be 0 or 1"),
+    Case("4.5-inch AA without external UC8279", SILK + ["-DSILKSCREEN_PANEL_450_UC8279_AA=1"],
+         refused="Silkscreen 4.5-inch AA requires the external UC8279 profile"),
+    *[Case(f"4.5-inch forced {name}", SILK + [f"-DSILKSCREEN_PANEL_450_{name}=1", "-DFREEINK_CAP_FRONTLIGHT=1"],
+           tu=f'static_assert(BoardConfig::DEFAULT_DEVICE.displayController == BoardConfig::DisplayController::{name});\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.displayProbe.forced);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.displayWidth == 800);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.displayHeight == 480);\n'
+              'static_assert(BoardConfig::MAX_FRAMEBUFFER_BYTES == 48000);\n'
+              'static_assert(FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT && !FREEINK_SILKSCREEN_FRONT_KEYS_ONLY);\n'
+              'static_assert(FREEINK_SILKSCREEN_450 && !FREEINK_SILKSCREEN_426 && FREEINK_SILKSCREEN_426_OR_450);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.input.power == 18);\n'
+              'static_assert(!FREEINK_DRIVER_SSD1677 && !FREEINK_DRIVER_UC8279_X4);\n'
+              f'static_assert(FREEINK_DRIVER_UC8279 == {int(name == "UC8279")});\n'
+              f'static_assert(FREEINK_DRIVER_UC8179 == {int(name == "UC8179")});\n')
+      for name in ("UC8179", "SSD2677", "UC8279")],
+    *[Case(f"4.5-inch external UC8279 plus {other}", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=1",
+                                                           f"-DSILKSCREEN_PANEL_{other}=1"],
+           refused="Select only one Silkscreen panel variant")
+      for other in ("368", "576", "750", "450_UC8179", "450_SSD2677")],
+    Case("4.5-inch external UC8279 invalid selector", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=2"],
+         refused="Silkscreen 4.5-inch selectors must be 0 or 1"),
+    Case("4.5-inch external UC8279 without Silkscreen", ["-DFREEINK_DEVICE_X4PRO=1", "-DSILKSCREEN_PANEL_450_UC8279=1"],
+         refused="Silkscreen 4.5-inch selectors need FREEINK_DEVICE_SILKSCREEN=1"),
+    Case("4.5-inch external UC8279 plus another device", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=1", "-DFREEINK_DEVICE_X3=1"],
+         refused="Silkscreen 4.5-inch tests require a Silkscreen-only build"),
+    Case("4.5-inch external UC8279 controller override", SILK + ["-DSILKSCREEN_PANEL_450_UC8279=1", f"-D{PROBE}=ssd1677"],
+         refused="Silkscreen 4.5-inch tests fix the controller"),
+    Case("4.5-inch conflicting controllers", SILK + ["-DSILKSCREEN_PANEL_450_UC8179=1",
+                                                    "-DSILKSCREEN_PANEL_450_SSD2677=1"],
+         refused="Select only one Silkscreen panel variant"),
+    *[Case(f"4.5-inch plus {panel}", SILK + ["-DSILKSCREEN_PANEL_450_UC8179=1", f"-DSILKSCREEN_PANEL_{panel}=1"],
+           refused="Select only one Silkscreen panel variant") for panel in ("368", "576", "750")],
+    Case("4.5-inch invalid selector", SILK + ["-DSILKSCREEN_PANEL_450_SSD2677=2"],
+         refused="Silkscreen 4.5-inch selectors must be 0 or 1"),
+    Case("4.5-inch without Silkscreen", ["-DFREEINK_DEVICE_X4PRO=1", "-DSILKSCREEN_PANEL_450_UC8179=1"],
+         refused="Silkscreen 4.5-inch selectors need FREEINK_DEVICE_SILKSCREEN=1"),
+    Case("4.5-inch plus another device", SILK + ["-DSILKSCREEN_PANEL_450_SSD2677=1", "-DFREEINK_DEVICE_STICKY=1"],
+         refused="Silkscreen 4.5-inch tests require a Silkscreen-only build"),
+    Case("4.5-inch controller override", SILK + ["-DSILKSCREEN_PANEL_450_UC8179=1", f"-D{PROBE}=uc8279"],
+         refused="Silkscreen 4.5-inch tests fix the controller"),
     Case("7.5-inch experimental GDEY075T7", V750,
          tu='static_assert(BoardConfig::DEFAULT_DEVICE.displayController == BoardConfig::DisplayController::UC8179);\n'
             'static_assert(BoardConfig::DEFAULT_DEVICE.displayProbe.forced);\n'
@@ -66,10 +112,30 @@ CASES = [
          refused="SILKSCREEN_PANEL_750 links only the GDEY075T7 UC8179 driver"),
     Case("7.5-inch incorrect boot profile", V750,
          refused="the Silkscreen 7.5-inch build must boot as SILKSCREEN_750",
-         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_750;",
+         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_COMPILED;",
                  "constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN;")]),
+    Case("5.76-inch experimental GDEH0576T81", V576,
+         tu='static_assert(BoardConfig::DEFAULT_DEVICE.displayController == BoardConfig::DisplayController::SSD2677);\n'
+            'static_assert(BoardConfig::DEFAULT_DEVICE.displayWidth == 920);\n'
+            'static_assert(BoardConfig::DEFAULT_DEVICE.displayHeight == 680);\n'
+            'static_assert(BoardConfig::MAX_FRAMEBUFFER_BYTES == 78200);\n'
+            'static_assert(FREEINK_FB_PSRAM);\n'
+            'static_assert(BoardConfig::DEFAULT_DEVICE.displayProbe.forced);\n'
+            'static_assert(!BoardConfig::DEFAULT_DEVICE.displayProbe.cacheAcrossDeepSleep);\n'
+            'static_assert(!FREEINK_DRIVER_SSD1677 && !FREEINK_DRIVER_UC8279_X4 && !FREEINK_CAP_TOUCH);\n'),
+    Case("5.76-inch experimental with another panel", V576 + ["-DSILKSCREEN_PANEL_750=1"],
+         refused="Select only one Silkscreen panel variant"),
+    Case("5.76-inch experimental with the frontlight", V576 + ["-DFREEINK_CAP_FRONTLIGHT=1"],
+         refused="SILKSCREEN_PANEL_576 has no touch or frontlight hardware"),
+    Case("5.76-inch experimental with another SSD2677 device", V576 + ["-DFREEINK_DEVICE_PICCO=1"],
+         refused="SILKSCREEN_PANEL_576 requires a Silkscreen-only build"),
+    Case("5.76-inch experimental combined with EEGO A4",
+         V576 + ["-DFREEINK_DEVICE_EEGO_A4=1", "-DFREEINK_CAP_TOUCH=0", "-DFREEINK_CAP_FRONTLIGHT=0"],
+         refused="SILKSCREEN_PANEL_576 requires a Silkscreen-only build"),
     # --- must compile -------------------------------------------------------------------------------------------
-    Case("4.26\" board", SILK),
+    Case("4.26\" board", SILK, tu='static_assert(FREEINK_SILKSCREEN_426 && !FREEINK_SILKSCREEN_450);\n'
+         'static_assert(FREEINK_DRIVER_SSD1677 && FREEINK_DRIVER_UC8279 && !FREEINK_DRIVER_UC8279_X4);\n'
+         'static_assert(FREEINK_SILKSCREEN_UC8279_800 && FREEINK_SILKSCREEN_UC8279_AA);\n'),
     Case("4.26\" board, SILKSCREEN_PANEL_368=0 written out", SILK + ["-DSILKSCREEN_PANEL_368=0"]),
     Case("4.26\" board, forced ssd1677", SILK + [f"-D{PROBE}=ssd1677"]),
     Case("4.26\" board, forced uc8279", SILK + [f"-D{PROBE}=uc8279"]),
@@ -123,12 +189,12 @@ CASES = [
     # --- an assert is live: the header edited, the rule it guards broken -----------------------------------------
     Case("boot profile: the variant's DEFAULT_DEVICE is the 4.26\" one", V368,
          refused="the Silkscreen 3.68\" build must boot as SILKSCREEN_368",
-         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_368;",
+         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_COMPILED;",
                  "constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN;")]),
     Case("boot profile: the 4.26\" board's DEFAULT_DEVICE is the variant", SILK,
          refused="the Silkscreen 4.26\" build must boot as SILKSCREEN",
-         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN;\n#endif\n#elif FREEINK_DEVICE_METALIO_EINK4",
-                 "constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_368;\n#endif\n#elif FREEINK_DEVICE_METALIO_EINK4")]),
+         edits=[("constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_COMPILED;",
+                 "constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_368;")]),
     Case("controller: derive() makes the variant a UC8253", V368,
          refused="Silkscreen 3.68\" is a UC8279d panel and only that",
          edits=[("  p.displayController = DisplayController::UC8279;  // fixed in data",

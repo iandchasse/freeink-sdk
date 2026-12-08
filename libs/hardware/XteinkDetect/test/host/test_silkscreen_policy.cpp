@@ -164,9 +164,13 @@ int main() {
     assert(active.displayController == Controller::UC8279);
   }
 
-  // An inconclusive probe runs as SSD1677 and is not kept: the wake probes again.
-  // Here FLG answers pass 1 only, so the FLG rule does not apply either.
+  // Upstream also accepts two agreeing stock VER IDs when FLG is unreliable.
   boot(ESP_RST_POWERON, ultraChip(0x02), /*flaky=*/true);
+  assert(applyXteinkDisplayController());
+  assert(active.displayController == Controller::UC8279 && active.displayControllerVariant == 0x02);
+
+  // An unknown ID with FLG on pass 1 only remains inconclusive and is not cached.
+  boot(ESP_RST_POWERON, ultraChip(0x55), /*flaky=*/true);
   assert(!applyXteinkDisplayController());
   assert(diag.verdict == static_cast<uint8_t>(DisplayControllerVerdict::Inconclusive));
   assert(active.displayController == Controller::SSD1677);

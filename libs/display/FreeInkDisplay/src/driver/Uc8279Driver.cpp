@@ -8,9 +8,23 @@
 #include <new>
 
 #include "../lut/Uc8279X3Luts.h"
+#if FREEINK_SILKSCREEN_UC8279_800
+#include "../lut/Uc8279Silkscreen450.h"
+#endif
 
 namespace freeink {
 namespace {
+#if FREEINK_SILKSCREEN_UC8279_800
+constexpr auto& kBwGc = kUc8279Silkscreen450BwGc;
+constexpr auto& kBwDu = kUc8279Silkscreen450BwDu;
+constexpr uint8_t kCdiFirst = kUc8279Silkscreen450Cdi;
+constexpr uint8_t kCdiLater = kUc8279Silkscreen450Cdi;
+#else
+constexpr auto& kBwGc = kUc8279X3_BwGc;
+constexpr auto& kBwDu = kUc8279X3_BwDu;
+constexpr uint8_t kCdiFirst = kUc8279X3_CdiFirst;
+constexpr uint8_t kCdiLater = kUc8279X3_CdiLater;
+#endif
 // UC8279d command set (UC8279d_B 0.1 datasheet + stock-firmware RE).
 constexpr uint8_t CMD_POWER_OFF = 0x02;           // POF
 constexpr uint8_t CMD_POWER_ON = 0x04;            // PON
@@ -34,8 +48,12 @@ Uc8279Driver::Uc8279Driver()
       _bufferSize(static_cast<uint32_t>(BoardConfig::ACTIVE.displayWidth / 8) * BoardConfig::ACTIVE.displayHeight) {}
 
 uint32_t Uc8279Driver::spiHz() const {
+#if FREEINK_SILKSCREEN_UC8279_800
+  return 10000000;
+#else
   // UC8279 serial write timing is rated to 20 MHz, same as UC8253.
   return BoardConfig::ACTIVE.displaySpiHz != 0 ? BoardConfig::ACTIVE.displaySpiHz : 16000000;
+#endif
 }
 
 PanelGeometry Uc8279Driver::geometry() const { return {_w, _h, _wb, _bufferSize}; }
@@ -71,25 +89,60 @@ void Uc8279Driver::loadRawBank(EpdBus& bus, const uint8_t (*bank)[49]) {
 }
 
 void Uc8279Driver::grayWindowIn(EpdBus& bus) {
+#if FREEINK_SILKSCREEN_UC8279_800
+  bus.cmd(CMD_PARTIAL_IN);
+  bus.cmdData(CMD_PARTIAL_WINDOW, kUc8279Silkscreen450Window, sizeof(kUc8279Silkscreen450Window));
+#else
   // PTIN + the full-panel PTL (same 792x528 window the init sets): X 0..791,
   // Y 0..527 in gate space, PT_SCAN=1. Keeps plane writes/refresh at 99-byte
   // rows so they align (normal mode would use the 800x600 frame).
   static const uint8_t kFullWindow[9] = {0x00, 0x00, 0x03, 0x17, 0x00, 0x00, 0x02, 0x0F, 0x01};
   bus.cmd(CMD_PARTIAL_IN);
   bus.cmdData(CMD_PARTIAL_WINDOW, kFullWindow, 9);
+#endif
 }
 
 void Uc8279Driver::triggerGrayRefresh(EpdBus& bus, bool turnOff) {
+  if (panelFaulted()) return;
   if (!_isScreenOn) {
     bus.cmd(CMD_POWER_ON);
     bus.waitBusy(" 8279_gray_PON");
+#if FREEINK_SILKSCREEN_UC8279_AA
+    if (bus.isBusy()) {
+      stopPanel(bus, "gray power-on timeout");
+      return;
+    }
+#endif
     _isScreenOn = true;
   }
   bus.cmd(CMD_DISPLAY_REFRESH);
+#if FREEINK_SILKSCREEN_UC8279_AA
+  const unsigned long started = millis();
+  while (digitalRead(bus.pins().busy) == HIGH && millis() - started < 50) delay(1);
+  if (!bus.isBusy()) {
+    stopPanel(bus, "gray refresh did not assert BUSY");
+    return;
+  }
+  bus.waitRefreshComplete(" 8279_gray_DRF");
+  if (bus.isBusy()) {
+    stopPanel(bus, "gray refresh timeout");
+    return;
+  }
+#else
   bus.waitBusy((_directGrayPass ? " 8279_DIRECT_GRAY_DRF" : " 8279_gray_DRF"));
+#endif
+#if FREEINK_SILKSCREEN_UC8279_AA
+  turnOff = true;  // Power off after every Silkscreen waveform.
+#endif
   if (turnOff) {
     bus.cmd(CMD_POWER_OFF);
     bus.waitBusy(" 8279_gray_POF");
+#if FREEINK_SILKSCREEN_UC8279_AA
+    if (bus.isBusy()) {
+      stopPanel(bus, "gray power-off timeout");
+      return;
+    }
+#endif
     _isScreenOn = false;
   }
 }
@@ -99,7 +152,12 @@ void Uc8279Driver::triggerGrayRefresh(EpdBus& bus, bool turnOff) {
 // active 792x528 area in place of TRES; PWR/VDCS supply the drive rails without
 // which nothing develops. No plane seed here — the first refresh writes both.
 void Uc8279Driver::initController(EpdBus& bus) {
+#if FREEINK_SILKSCREEN_UC8279_800
+  sendScript(bus, kUc8279Silkscreen450Init, sizeof(kUc8279Silkscreen450Init));
+  grayWindowIn(bus);
+#else
   sendScript(bus, kUc8279X3_Init, sizeof(kUc8279X3_Init));
+#endif
   _isScreenOn = false;
   _firstRefresh = true;
   _oldPlaneValid = false;
@@ -110,6 +168,20 @@ void Uc8279Driver::initController(EpdBus& bus) {
 }
 
 void Uc8279Driver::begin(EpdBus& bus) {
+#if FREEINK_SILKSCREEN_UC8279_800
+  _panelFaulted = false;
+  _pendingRefresh = false;
+#if FREEINK_SILKSCREEN_426
+  if (Serial)
+    Serial.printf("[%lu] [EPD] UC8279 Silkscreen: 800x480, gates 0..479; SE0450 B/W + X3 gray banks\n", millis());
+#elif FREEINK_SILKSCREEN_UC8279_AA
+  if (Serial)
+    Serial.printf("[%lu] [EPD] UC8279 AA test: 800x480, gates 0..479; SE0450 B/W + X3 gray banks\n", millis());
+#else
+  if (Serial)
+    Serial.printf("[%lu] [EPD] UC8279 manufacturer LUT test: 800x480, gates 0..479; SE0450 GC/DU banks\n", millis());
+#endif
+#endif
   _directGrayOnPanel = false;
   _directGrayPass = false;
   bus.reset(50);
@@ -128,14 +200,15 @@ void Uc8279Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, 
   displayFinish(bus, fb);
 }
 
-bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
-                                const uint8_t *prev, RefreshMode mode,
-                                bool turnOff) {
+bool Uc8279Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+#if FREEINK_SILKSCREEN_UC8279_800
+  if (_panelFaulted) return false;
+#endif
   const bool paintDestination = _directGrayOnPanel;
   _directGrayOnPanel = false;
   _directGrayPass = false;
-  (void)prev; // single-buffer: DTM1 holds the previous frame from
-              // displayFinish()'s sync
+  (void)prev;  // single-buffer: DTM1 holds the previous frame from
+               // displayFinish()'s sync
   // GC vs DU is ONLY a waveform-bank choice — BOTH diff the new frame against
   // the REAL previous frame in DTM1 (the live stock full path FUN_42015786
   // loads BW_GC and never touches DTM1; BW_GC's WW!=KW / WK!=KK, so it clears
@@ -156,8 +229,12 @@ bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
     bus.sendPlaneFlipped(CMD_DTM2, fb, _h, _wb);
     bus.cmd(CMD_DATA_STOP);
     bus.cmd(CMD_VCOM_DATA_INTERVAL);
-    bus.data(_firstRefresh ? kUc8279X3_CdiFirst : kUc8279X3_CdiLater);
-    loadBank(bus, kUc8279X3_BwDu);
+    bus.data(_firstRefresh ? kCdiFirst : kCdiLater);
+    loadBank(bus, kBwDu);
+#if FREEINK_SILKSCREEN_UC8279_AA
+    triggerGrayRefresh(bus, /*turnOff=*/true);
+    if (panelFaulted()) return false;
+#else
     if (!_isScreenOn) {
       bus.cmd(CMD_POWER_ON);
       bus.waitBusy(" 8279_PON");
@@ -165,6 +242,7 @@ bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
     }
     bus.cmd(CMD_DISPLAY_REFRESH);
     bus.waitBusy(" 8279_BW_TARGET_DRF");
+#endif
     bus.cmd(CMD_PARTIAL_OUT);
   }
 
@@ -184,13 +262,19 @@ bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
   // waveform bank. NEITHER B/W path writes E0/E5 — those (0x02/0x5A) belong only
   // to the AA pre-conditioning pass (FUN_42015944), not plain GC/DU refreshes.
   bus.cmd(CMD_VCOM_DATA_INTERVAL);
-  bus.data(_firstRefresh ? kUc8279X3_CdiFirst : kUc8279X3_CdiLater);
-  loadBank(bus, useGc ? kUc8279X3_BwGc : kUc8279X3_BwDu);
+  bus.data(_firstRefresh ? kCdiFirst : kCdiLater);
+  loadBank(bus, useGc ? kBwGc : kBwDu);
   _pendingUsedGc = useGc;
 
   if (!_isScreenOn) {
     bus.cmd(CMD_POWER_ON);
     bus.waitBusy(" 8279_PON");
+#if FREEINK_SILKSCREEN_UC8279_800
+    if (bus.isBusy()) {
+      stopPanel(bus, "power-on timeout");
+      return false;
+    }
+#endif
     _isScreenOn = true;
   }
   bus.cmd(CMD_DISPLAY_REFRESH);
@@ -201,7 +285,7 @@ bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
   EpdBus::noteRefresh(static_cast<uint8_t>(!useGc                      ? RefreshMode::Fast
                                            : mode == RefreshMode::Half ? RefreshMode::Half
                                                                        : RefreshMode::Full),
-                      _firstRefresh ? kUc8279X3_CdiFirst : kUc8279X3_CdiLater, !_diagBlocking, turnOff, false);
+                      _firstRefresh ? kCdiFirst : kCdiLater, !_diagBlocking, turnOff, false);
 #endif
   // Confirm the waveform started (BUSY_N dropped LOW) before returning so
   // displayFinish() only rides out the completion edge.
@@ -210,7 +294,15 @@ bool Uc8279Driver::displayStart(EpdBus &bus, const uint8_t *fb,
     const unsigned long t0 = millis();
     while (digitalRead(busyPin) == HIGH && millis() - t0 < 50) delay(1);
   }
+#if FREEINK_SILKSCREEN_UC8279_800
+  if (!bus.isBusy()) {
+    stopPanel(bus, "refresh did not assert BUSY");
+    return false;
+  }
+  _pendingTurnOff = true;
+#else
   _pendingTurnOff = turnOff;
+#endif
   _pendingRefresh = true;
   return true;
 }
@@ -220,8 +312,14 @@ void Uc8279Driver::displayFinish(EpdBus& bus, const uint8_t* fb) {
   _pendingRefresh = false;
 
   bus.waitRefreshComplete(" 8279_DRF");
+#if FREEINK_SILKSCREEN_UC8279_800
+  if (bus.isBusy()) {
+    stopPanel(bus, "refresh timeout");
+    return;
+  }
+#endif
   bus.cmd(CMD_VCOM_DATA_INTERVAL);  // restore the later-refresh CDI (border hold)
-  bus.data(kUc8279X3_CdiLater);
+  bus.data(kCdiLater);
 
   // Sync the OLD plane with the just-displayed frame so the NEXT refresh (GC or
   // DU) diffs against the real on-screen content — the core of clean clears and
@@ -243,9 +341,36 @@ void Uc8279Driver::displayFinish(EpdBus& bus, const uint8_t* fb) {
   if (_pendingTurnOff) {
     bus.cmd(CMD_POWER_OFF);
     bus.waitBusy(" 8279_POF");
+#if FREEINK_SILKSCREEN_UC8279_800
+    if (bus.isBusy()) {
+      stopPanel(bus, "power-off timeout");
+      return;
+    }
+#endif
     _isScreenOn = false;
   }
 }
+
+#if FREEINK_SILKSCREEN_UC8279_800
+void Uc8279Driver::stopPanel(EpdBus& bus, const char* stage) {
+  if (Serial) Serial.printf("[%lu] [EPD] UC8279 panel stopped: %s; reset required\n", millis(), stage);
+  _panelFaulted = true;
+  _pendingRefresh = false;
+  _oldPlaneValid = false;
+  _isScreenOn = false;
+#if FREEINK_SILKSCREEN_UC8279_AA
+  _inGrayscaleMode = false;
+  _lsbValid = false;
+  _directGrayPass = false;
+  _directGrayOnPanel = false;
+#endif
+  bus.reset(50);
+  bus.cmd(CMD_POWER_OFF);
+  bus.waitBusy(" 8279 test abort power-off");
+  bus.cmd(CMD_DEEP_SLEEP);
+  bus.data(0xA5);
+}
+#endif
 
 void Uc8279Driver::requestResync(uint8_t settlePasses) {
   _directGrayPass = false;
@@ -255,8 +380,10 @@ void Uc8279Driver::requestResync(uint8_t settlePasses) {
 }
 
 void Uc8279Driver::skipInitialResync() {
+#if !FREEINK_SILKSCREEN_UC8279_800
   _oldPlaneValid = true;       // caller asserts the panel already holds a valid frame
   _initialFullsRemaining = 0;  // ...so don't force the boot clears
+#endif
 }
 
 void Uc8279Driver::deepSleep(EpdBus& bus) {
@@ -272,6 +399,7 @@ void Uc8279Driver::deepSleep(EpdBus& bus) {
   bus.data(0xA5);
 }
 
+#if !FREEINK_SILKSCREEN_UC8279_800 || FREEINK_SILKSCREEN_UC8279_AA
 // --- 4-level grayscale / anti-aliasing --------------------------------------
 // Structure mirrors the UC8253 X3 sibling (same board/glass, same CrossPoint
 // plane generation): LSB -> DTM1 (old), MSB -> DTM2 (new), the XTF_AA external
@@ -279,6 +407,7 @@ void Uc8279Driver::deepSleep(EpdBus& bus) {
 // (raw 49-byte tables) and the single-byte CDI.
 
 void Uc8279Driver::copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) {
+  if (panelFaulted()) return;
   _lsbValid = false;
   if (!lsb) return;
   grayWindowIn(bus);
@@ -289,6 +418,7 @@ void Uc8279Driver::copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) {
 }
 
 void Uc8279Driver::copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) {
+  if (panelFaulted()) return;
   if (!msb || !_lsbValid) return;
   grayWindowIn(bus);
   bus.sendPlaneFlipped(CMD_DTM2, msb, _h, _wb);
@@ -298,6 +428,7 @@ void Uc8279Driver::copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) {
 
 void Uc8279Driver::writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows, uint16_t yStart,
                                             uint16_t numRows) {
+  if (panelFaulted()) return;
   if (!rows || numRows == 0 || yStart >= _h || numRows > _h - yStart) return;
   // PTL partial-window in GATE space (logical row y lives at gate H-1-y), rows
   // emitted bottom-first so they land on the same gates the full-frame write
@@ -332,6 +463,7 @@ void Uc8279Driver::writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const 
 
 void Uc8279Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut,
                                bool factoryMode) {
+  if (panelFaulted()) return;
   (void)fb;
   (void)lut;  // waveform is the built-in XTF_AA bank
   if (!_lsbValid) return;
@@ -348,8 +480,9 @@ void Uc8279Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, con
   grayWindowIn(bus);
   loadRawBank(bus, absolute ? kUc8279X3_Xth4 : kUc8279X3_XtfAa);
   bus.cmd(CMD_VCOM_DATA_INTERVAL);
-  bus.data(_firstRefresh ? kUc8279X3_CdiFirst : kUc8279X3_CdiLater);
+  bus.data(_firstRefresh ? kCdiFirst : kCdiLater);
   triggerGrayRefresh(bus, turnOff);
+  if (panelFaulted()) return;
   bus.cmd(CMD_PARTIAL_OUT);
 
   _firstRefresh = false;
@@ -365,6 +498,7 @@ void Uc8279Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, con
 void Uc8279Driver::beginGrayscale(EpdBus &bus, const uint8_t *fb,
                                   GrayscaleMode mode, RefreshMode fallback,
                                   bool turnOff) {
+  if (panelFaulted()) return;
   _directGrayPass = mode == GrayscaleMode::Direct;
   if (_directGrayPass) {
     _lsbValid = false;
@@ -377,23 +511,27 @@ void Uc8279Driver::beginGrayscale(EpdBus &bus, const uint8_t *fb,
 }
 
 void Uc8279Driver::displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshMode fallback, bool turnOff) {
+  if (panelFaulted()) return;
   // OEM "AA-pre-BW(mid)" base: settle the frame with XTF_PRE_BW_MID before the
   // gray planes so particles are receptive to the weak AA nudge. When the
   // controller state can't support a clean differential (post-AA, boot fulls
   // pending, or a resync request), take the clean B/W fallback then settle.
   if (_inGrayscaleMode) grayscaleRevert(bus, fb);
+  if (panelFaulted()) return;
   const bool cleanBaseNeeded = !_oldPlaneValid || _lsbValid || _forceFullSyncNext || _initialFullsRemaining > 0;
   if (cleanBaseNeeded) {
     display(bus, fb, nullptr, fallback, /*turnOff=*/false);
+    if (panelFaulted()) return;
     grayWindowIn(bus);
     bus.cmd(CMD_VCOM_DATA_INTERVAL);
-    bus.data(kUc8279X3_CdiLater);
+    bus.data(kCdiLater);
     bus.cmd(CMD_CCSET);
     bus.data(kUc8279X3_AaPreE0);
     bus.cmd(CMD_TSSET);
     bus.data(kUc8279X3_AaPreE5);
     loadBank(bus, kUc8279X3_XtfPreBwMid);
     triggerGrayRefresh(bus, turnOff);
+    if (panelFaulted()) return;
     bus.cmd(CMD_PARTIAL_OUT);
     return;
   }
@@ -401,13 +539,14 @@ void Uc8279Driver::displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshM
   bus.sendPlaneFlipped(CMD_DTM2, fb, _h, _wb);
   bus.cmd(CMD_DATA_STOP);
   bus.cmd(CMD_VCOM_DATA_INTERVAL);
-  bus.data(kUc8279X3_CdiLater);
+  bus.data(kCdiLater);
   bus.cmd(CMD_CCSET);
   bus.data(kUc8279X3_AaPreE0);
   bus.cmd(CMD_TSSET);
   bus.data(kUc8279X3_AaPreE5);
   loadBank(bus, kUc8279X3_XtfPreBwMid);
   triggerGrayRefresh(bus, turnOff);
+  if (panelFaulted()) return;
   // Keep DTM1 mirroring the displayed frame; the gray plane writes that follow
   // overwrite both planes anyway.
   bus.sendPlaneFlipped(CMD_DTM1, fb, _h, _wb);
@@ -417,6 +556,7 @@ void Uc8279Driver::displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshM
 }
 
 void Uc8279Driver::preconditionGrayscale(EpdBus& bus, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+  if (panelFaulted()) return;
   if (w == 0 || h == 0 || x >= _w || y >= _h) return;
   // Only safe when both planes hold the displayed B/W frame (not gray, synced).
   if (_inGrayscaleMode || !_oldPlaneValid || _lsbValid) return;
@@ -438,17 +578,19 @@ void Uc8279Driver::preconditionGrayscale(EpdBus& bus, uint16_t x, uint16_t y, ui
   bus.cmd(CMD_PARTIAL_IN);
   bus.cmdData(CMD_PARTIAL_WINDOW, win, 9);
   bus.cmd(CMD_VCOM_DATA_INTERVAL);
-  bus.data(_firstRefresh ? kUc8279X3_CdiFirst : kUc8279X3_CdiLater);
+  bus.data(_firstRefresh ? kCdiFirst : kCdiLater);
   bus.cmd(CMD_CCSET);
   bus.data(kUc8279X3_AaPreE0);
   bus.cmd(CMD_TSSET);
   bus.data(kUc8279X3_AaPreE5);
   loadBank(bus, kUc8279X3_XtfPreBwMid);
   triggerGrayRefresh(bus, /*turnOff=*/false);
+  if (panelFaulted()) return;
   bus.cmd(CMD_PARTIAL_OUT);
 }
 
-void Uc8279Driver::cleanupGrayscaleBuffers(EpdBus &bus, const uint8_t *bw) {
+void Uc8279Driver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
+  if (panelFaulted()) return;
   _directGrayPass = false;
   if (!bw) {
     _lsbValid = false;
@@ -470,6 +612,7 @@ void Uc8279Driver::cleanupGrayscaleBuffers(EpdBus &bus, const uint8_t *bw) {
 }
 
 void Uc8279Driver::grayscaleRevert(EpdBus& bus, const uint8_t* fb) {
+  if (panelFaulted()) return;
   (void)fb;
   if (!_inGrayscaleMode) return;
   _inGrayscaleMode = false;
@@ -480,13 +623,16 @@ void Uc8279Driver::grayscaleRevert(EpdBus& bus, const uint8_t* fb) {
   bus.fillPlane(CMD_DTM2, 0xFF, _h, _wb);
   bus.cmd(CMD_DATA_STOP);
   bus.cmd(CMD_VCOM_DATA_INTERVAL);
-  bus.data(kUc8279X3_CdiLater);
-  loadBank(bus, kUc8279X3_BwGc);
+  bus.data(kCdiLater);
+  loadBank(bus, kBwGc);
   triggerGrayRefresh(bus, /*turnOff=*/false);
+  if (panelFaulted()) return;
   bus.cmd(CMD_PARTIAL_OUT);
   _oldPlaneValid = true;  // white baseline
   _lsbValid = false;
 }
+
+#endif
 
 PanelDriver& uc8279Driver() {
   static Uc8279Driver instance;

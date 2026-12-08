@@ -149,11 +149,29 @@ void expectBytes(const Result& r, const int command, const int check) {
 }  // namespace
 
 int main() {
-#if SILKSCREEN_PANEL_368
-  // The 3.68" variant: the X3's UC8279d, which its profile fixes. Its driver waits 60 ms after its reset
-  // releases (10 ms in EpdBus::reset() and 50 more), so the DSLP is not sent to a controller that is still
-  // initialising. BUSY_N idles HIGH and is pulled up meanwhile.
-  static_assert(FREEINK_SILKSCREEN_368, "the variant's build");
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  assert(BoardConfig::ACTIVE.displayController == Controller::SSD2677);
+  const Result r = run(Controller::SSD2677, 35, false);
+  assert(r.ok && r.settleMs >= 35 && r.settleMs <= 37);
+  assert(r.rstLowMs == 11 && r.busyMode == INPUT_PULLUP);
+  expectBytes(r, 0x07, 0xA5);
+  const Result stuck = run(Controller::SSD2677, 1000000, false);
+  assert(!stuck.ok && stuck.commands.empty() && stuck.data.empty());
+  std::puts("Silkscreen SSD2677 driver-free sleep checks passed");
+#elif FREEINK_SILKSCREEN_450_UC8179
+  assert(BoardConfig::ACTIVE.displayController == Controller::UC8179);
+  const Result r = run(Controller::UC8179, 35, false);
+  assert(r.ok && r.settleMs >= 35 && r.settleMs <= 37);
+  assert(r.rstLowMs == 11 && r.busyMode == INPUT_PULLUP);
+  expectBytes(r, 0x07, 0xA5);
+  const Result stuck = run(Controller::UC8179, 1000000, false);
+  assert(stuck.ok && stuck.settleMs >= 111 && stuck.settleMs <= 113);
+  expectBytes(stuck, 0x07, 0xA5);
+  std::puts("4.5-inch UC8179 driver-free sleep checks passed");
+#elif SILKSCREEN_PANEL_368 || FREEINK_SILKSCREEN_450_UC8279
+  // External UC8279d paths need the driver's 60 ms reset settle before DSLP,
+  // including when BUSY_N already reads idle HIGH.
+  static_assert(FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_450_UC8279, "external UC8279d build");
   assert(BoardConfig::ACTIVE.displayController == Controller::UC8279);
   {
     const Controller controller = Controller::UC8279;
@@ -181,12 +199,10 @@ int main() {
     const Result r = run(Controller::UC8253, 0, false);
     assert(!r.ok && r.touched == 0);
   }
-  std::puts("3.68\" variant: driver-free panel sleep checks passed");
+  std::puts("External UC8279d: driver-free panel sleep checks passed");
 #else
-  // The 4.26" board: an SSD1677 by default, 0x10 / 0x03 with the pull-down on BUSY, and the UC8279 (the X4
-  // driver's part) with DSLP 0x07 / 0xA5 and the pull-up. The reset settles 10 ms (+1) before the command,
-  // as it did before the variant existed. A UC8253 has no driver in this build: the function returns
-  // false and leaves every pin alone.
+  // The 4.26" board retains SSD1677's 10 ms settle and uses 60 ms for the
+  // external-waveform UC8279 path. Unsupported controllers touch no pins.
   static_assert(!FREEINK_SILKSCREEN_368, "the 4.26\" board's build");
   assert(BoardConfig::ACTIVE.displayController == Controller::SSD1677);
   Result r = run(Controller::SSD1677, 0, /*activeHigh=*/true);
@@ -199,7 +215,11 @@ int main() {
   assert(r.ok);
   expectBytes(r, 0x07, 0xA5);
   assert(r.busyMode == INPUT_PULLUP);
-  assert(r.rstLowMs == 11 && r.settleMs == 11);
+  assert(r.rstLowMs == 11 && r.settleMs == 61);
+
+  r = run(Controller::UC8279, 90, false);
+  assert(r.ok && r.settleMs >= 90 && r.settleMs <= 92);
+  expectBytes(r, 0x07, 0xA5);
 
   r = run(Controller::UC8253, 0, false);
   assert(!r.ok && r.touched == 0);

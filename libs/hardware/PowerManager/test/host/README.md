@@ -102,6 +102,22 @@ Keep the block disabled in the file.
 
 # Driver-free panel sleep
 
+## Front-key wake
+
+`python3 libs/hardware/PowerManager/test/host/run_wake_buttons.py` records the
+production wake setup, release wait and input decoding for Silkscreen's 4.26,
+3.68, 7.5 and 5.76-inch profiles. It checks the original power-button path and
+the large-panel IO1 active-low path, no added pulls/RTC power-domain override,
+bounded stuck-key release, absent inputs and wake-contact filtering through
+stable ADC release. It compiles the real BoardConfig and ADC decode policy.
+The fake GPIO/clock APIs do not measure physical wake thresholds or current.
+The input portion also runs production `update()` and `applyStateChange()` to
+check Back+Confirm chord consumption and a single held-then-released event on
+the front-only profiles, including an outer debounce longer than the chord's
+release qualification. Regular profiles retain their existing chord rejection.
+
+## Panel sleep
+
 `PowerManager::sleepPanelWithoutDriver()` puts a panel on an always-on rail into deep sleep with no driver: a reset
 pulse, a bounded wait for BUSY, then the controller's own command bit-banged. `PowerManager.cpp` cannot be compiled on
 a host (it needs the ESP-IDF sleep, RTC and ADC APIs), so `run_sleep_panel.py` cuts the function and its two helpers

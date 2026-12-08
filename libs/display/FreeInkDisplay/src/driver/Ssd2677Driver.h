@@ -24,11 +24,14 @@
 //
 // Selected by FreeInkDisplay when piccoProbePanel() reports PiccoSe0400nqw47, or
 // on a Sticky when stickyHasSsd2677().
+// Silkscreen's fixed 5.76-inch and experimental 4.5-inch builds use monochrome OTP waveforms.
 
 #include <BoardConfig.h>
 
 #include "PanelDriver.h"
+#if !FREEINK_SILKSCREEN_SSD2677_MONO
 #include "X4ProTextAa.h"
+#endif
 
 namespace freeink {
 
@@ -37,20 +40,27 @@ class Ssd2677Driver : public PanelDriver {
   const char* controllerName() const override { return "SSD2677"; }
   uint32_t spiHz() const override;
   BusyPolarity busyPolarity() const override {
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+    return BusyPolarity::ActiveLowReady;
+#else
     return BoardConfig::ACTIVE.board == BoardConfig::Board::Sticky ? BusyPolarity::ActiveLowReady
                                                                    : BusyPolarity::ActiveLow;
+#endif
   }
   PanelGeometry geometry() const override;
 
-  void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
-  void setBackgroundHint(bool darkBackground) override { _darkBackground = darkBackground; }
-  // BOOX 2959 runs the reader AA overlay after inverted pages too.
-  bool grayscaleWhileInverted() const override { return BoardConfig::ACTIVE.board != BoardConfig::Board::Sticky; }
   void begin(EpdBus& bus) override;
   void deepSleep(EpdBus& bus) override;
   void powerOffBetweenFrames(EpdBus& bus) override;
   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
 
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  void requestResync(uint8_t) override { _needsInitialFull = true; }
+#else
+  void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
+  void setBackgroundHint(bool darkBackground) override { _darkBackground = darkBackground; }
+  // BOOX 2959 runs the reader AA overlay after inverted pages too.
+  bool grayscaleWhileInverted() const override { return BoardConfig::ACTIVE.board != BoardConfig::Board::Sticky; }
   // Overlay AA with the Picco's uploaded gray LUT on both boards. Sticky also
   // uses its OTP image waveform. Picco uploads its own slot-4 waveform.
   // Both take a complete image in one activation.
@@ -73,7 +83,6 @@ class Ssd2677Driver : public PanelDriver {
   void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
   void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
-  void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) override;
   bool canUpdateGrayscaleWindow() const override { return _grayPending && _textAa.canUpdateWindow(); }
   bool displayGrayscaleWindow(EpdBus& bus, const uint8_t* fb, uint16_t x, uint16_t y, uint16_t w, uint16_t h) override;
@@ -81,30 +90,37 @@ class Ssd2677Driver : public PanelDriver {
   bool displayRetainedGrayscaleOverlay(EpdBus& bus, const uint8_t* fb, uint16_t x, uint16_t y, uint16_t w,
                                        uint16_t h) override;
 #endif
+#endif
+  void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
 
  private:
   void initPanel(EpdBus& bus);
-  void latchOtpWaveform(EpdBus& bus, uint8_t code);
   // exclusive: clear the high bit wherever the low bit is set.
   void sendPacked(EpdBus& bus, const uint8_t* hi, const uint8_t* lo, bool exclusive = false);
-  bool ensureLsb();
   void powerOn(EpdBus& bus);
   void powerAndRefresh(EpdBus& bus, bool turnOff);
-  void refreshWith(EpdBus& bus, const unsigned char* lut, bool turnOff);
 
+  bool _needsPowerOn = true;
+  bool _needsInitialFull = true;
+#if FREEINK_SILKSCREEN_SSD2677_MONO
+  void resetAfterTimeout(EpdBus& bus);
+  bool _initialized = false;
+#else
+  void latchOtpWaveform(EpdBus& bus, uint8_t code);
+  bool ensureLsb();
+  void refreshWith(EpdBus& bus, const unsigned char* lut, bool turnOff);
   X4ProTextAa _textAa;
   bool _readerRefresh = false;
   bool _afterReader = false;  // last frame presented a book page
   bool _darkBackground = false;  // facade renders inverted frames
   bool _glassUnknown = false;    // begin() ran and nothing has been painted since
-  bool _needsPowerOn = true;
-  bool _needsInitialFull = true;
   uint8_t _latchedWaveform = 0;  // Sticky: OTP waveform code currently latched (0 = none)
   bool _grayPending = false;
   bool _grayMaskReady = false;
   bool _absoluteGray = false;  // the current gray pass began as a complete image
   bool _imageRetained = false;  // Picco: _old/_lsb still hold the image planes on the glass
-  uint8_t* _lsb = nullptr;  // retained LSB mask: the renderer reuses its buffer for the MSB pass
+  uint8_t* _lsb = nullptr;      // retained LSB mask: the renderer reuses its buffer for the MSB pass
+#endif
   uint8_t* _old = nullptr;  // retained old plane (last displayed frame); host is single-buffer
                             // so `prev` is always null — mirror stock's obj+0x1020, seeded white
 };

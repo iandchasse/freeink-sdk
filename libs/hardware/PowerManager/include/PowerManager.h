@@ -11,17 +11,18 @@
 // Hardcoding either one blocks a multi-MCU build (see docs/consumer-mcu-portability.md).
 //
 // This picks the right source at compile time from SoC capability macros, and
-// reads the wake pin + active level from BoardConfig::ACTIVE.input, so the same
+// reads the configured wake pin + active level from BoardConfig, so the same
 // consumer code deep-sleeps correctly on every supported board. The wake pin must
-// be RTC-capable on ext1 parts (true for the Silkscreen power button).
+// be RTC-capable on ext1 parts (true for Silkscreen's power and front Right inputs).
 
 namespace freeink {
 
 class PowerManager {
  public:
-  // Arm wake-on-power-button using the SoC-correct wakeup source and the active
+  // Arm wake-on-button using the SoC-correct wakeup source and the active
   // board's power pin + polarity (powerActiveHigh -> wake on HIGH, else LOW).
-  // Returns false if the board has no power pin (PIN_UNASSIGNED); nothing armed.
+  // The four-front-key Silkscreen builds use the first ADC ladder's Right key
+  // instead of a power key. Returns false when the wake pin is unassigned.
   static bool armPowerButtonWakeup();
 
   // Arm deep-sleep wake on an arbitrary set of GPIOs (gpioMask, wakeLow = wake on
@@ -30,7 +31,7 @@ class PowerManager {
   // button, an IO-expander INT. The pins must be RTC-capable on ext1 parts.
   static void armWakeOnPins(uint64_t gpioMask, bool wakeLow = true);
 
-  // Poll the power-button GPIO (raw read, with the matching pull) until released,
+  // Poll the configured wake GPIO (raw read, with the matching pull) until released,
   // so deep sleep isn't immediately cancelled by a still-held press. Gives up
   // after PowerConfig::releaseWaitMaxMs when that is set; returns false if the
   // button was still pressed then.
@@ -57,9 +58,9 @@ class PowerManager {
   // for a sleep entry that must not run the display code (a reset loop): pulse
   // RESET (analog and clock off, the power-on state), wait for BUSY (bounded),
   // then send deep sleep 0x10 / 0x03 bit-banged on the display pins, leaving CS
-  // HIGH and SCLK/MOSI/DC LOW. With FREEINK_CAP_DISPLAY_PROBE_POLICY, an
-  // UltraChip controller (UC8279/UC8179, as ACTIVE names it once the probe has
-  // run) gets its own: BUSY_N waited HIGH, then DSLP 0x07 / 0xA5. On the
+  // HIGH and SCLK/MOSI/DC LOW. With FREEINK_CAP_DISPLAY_PROBE_POLICY, UC8279,
+  // UC8179 and the fixed GDEH0576T81 SSD2677 wait for BUSY_N to go HIGH and use
+  // DSLP 0x07 / 0xA5. On the
   // Silkscreen 3.68" variant, whose panel is the X3's UC8279d, fixed in its
   // profile, it settles 60 ms after the reset releases, as that driver does,
   // instead of 10. Returns false, doing nothing, unless the profile declares one
@@ -71,7 +72,7 @@ class PowerManager {
   // return — the chip resets on wake.
   [[noreturn]] static void deepSleep();
 
-  // Convenience: wait for release, arm the power-button wakeup, then deep sleep.
+  // Convenience: wait for release, arm the configured button wakeup, then deep sleep.
   // With PowerConfig::releaseWaitMaxMs set, a button still pressed after that
   // long arms the wake on its release instead (the only wake source, so a stuck
   // key costs a sleeping chip, not a spinning one); takeReleaseWake() then tells

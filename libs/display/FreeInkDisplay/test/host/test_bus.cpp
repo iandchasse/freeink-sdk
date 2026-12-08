@@ -7,6 +7,11 @@
 extern "C" void freeink_board_epd_power(bool) {}
 extern "C" void freeink_board_epd_reset(bool) {}
 
+namespace freeink {
+bool displayControllerCached() { return false; }
+void forgetCachedDisplayController() {}
+}  // namespace freeink
+
 using freeink::BusyPolarity;
 using freeink::EpdBus;
 static unsigned begins, ends, slices;
@@ -33,6 +38,10 @@ int main(int argc, char** argv) {
   const bool fallback = !strcmp(argv[1], "fallback");
   allocateSemaphore = !fallback;
   EpdBus bus;
+#if FREEINK_SILKSCREEN_450_UC8279
+  bus.begin({0, 1, 2, 3, 4, 5}, 10000000, BusyPolarity::X3TwoPhase);
+  assert(busyMode == INPUT_PULLUP);
+#endif
   bus.begin({0, 1, 2, 3, 4, 5}, 20000000, BusyPolarity::ActiveLowReady);
   assert(busyMode == INPUT_PULLUP);
   bus.setBusyWaitHooks(beginWait, endWait);

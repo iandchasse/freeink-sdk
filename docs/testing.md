@@ -1,5 +1,18 @@
 # Testing FreeInk SDK
 
+The experimental Silkscreen 4.5-inch forced-controller profiles are checked by
+`libs/hardware/BoardConfig/test/host/run_profile_asserts.py`,
+`libs/display/FreeInkDisplay/test/host/run_silkscreen_450_uc8279.py` (forced monochrome, forced AA and normal
+4.26-inch SSD1677/UC8279 selection, exact manufacturer GC/DU initialization,
+800x480 window, AA, frame lifetime and fault shutdown),
+`libs/display/FreeInkDisplay/test/host/run_silkscreen_450_uc8179.py` and
+`libs/display/FreeInkDisplay/test/host/run_ssd2677_576.py` (both 800x480 and
+920x680 monochrome SSD2677 paths). These host checks do not identify the panel
+or verify its waveform on glass.
+`libs/hardware/PowerManager/test/host/run_sleep_panel.py` also covers all three
+forced 4.5-inch profiles in the driver-free early/crash sleep path, including
+idle and stuck BUSY.
+
 Run these commands from the repository root. Host tests use production code
 with desktop adapters or hardware stubs; they do not require a device or PlatformIO.
 You need a C/C++ compiler with C++17 support, Python 3, and a POSIX shell.
@@ -133,6 +146,18 @@ hardware layer (`BatteryLog.cpp`) is only compiled, not run.
 ```sh
 python3 libs/hardware/PowerManager/test/host/run_sleep_panel.py
 ```
+
+For Silkscreen's front-key-only profiles, run
+`python3 libs/hardware/PowerManager/test/host/run_wake_buttons.py`. It exercises
+production wake/release and input functions for 4.26, 3.68, 7.5 and 5.76-inch
+profiles: polarity, pad ownership, bounded stuck-key release, missing input,
+and suppressing a wake contact until stable ADC release. No physical voltage,
+wake reliability or sleep-current measurement is provided by the fixture.
+The same runner now executes the real input update/debounce for the optional
+front Back+Confirm chord: stable-band qualification, held-then-released event,
+no constituent edges, delayed-release suppression, and ignoring a rolled wake
+contact. `libs/hardware/InputManager/test/host/run.sh` also covers the pure
+chord state machine, cancellation, one-shot output and clock wrap.
 
 `PowerManager.cpp` needs the ESP-IDF sleep and ADC APIs, so this cuts
 `sleepPanelWithoutDriver()` and its two helpers out of it and runs them over a
@@ -328,6 +353,7 @@ tests must still verify the consumer's download retry, cancellation, and heap.
 ```sh
 python3 libs/hardware/BoardConfig/test/host/run_profile_asserts.py
 python3 libs/display/FreeInkDisplay/test/host/run_uc8179_750.py
+python3 libs/display/FreeInkDisplay/test/host/run_ssd2677_576.py
 ```
 
 The 7.5-inch tests cover the PR80 GDEY075T7 driver: native 800x480 initialization,
@@ -337,21 +363,26 @@ power-off/sleep, blocking async fallback, and monochrome capability reporting
 in both framebuffer modes. Controller NEW-to-OLD copying needs hardware testing.
 The existing Pro driver suite remains a separate regression check.
 
+The 5.76-inch test covers SSD2677 initialization, OTP waveform selection,
+old/new frame packing, full refresh after a timeout or wake, and the fallback
+when the previous-frame buffer is unavailable.
+
 The fixed-controller test requires zero identification traffic across boot,
-wake and reset. Run it once without `SILKSCREEN_DISPLAY_CONTROLLER`; this panel
-does not accept a controller override.
+wake and reset. Run it for each experimental panel.
 
 ```sh
-mkdir -p .cache/silkscreen-750-probe
-c++ -std=c++17 -Wall -Wextra -Werror \
-  -DFREEINK_DEVICE_SILKSCREEN=1 -DSILKSCREEN_PANEL_750=1 \
-  -Ilibs/hardware/XteinkDetect/test/host/stubs \
-  -Ilibs/hardware/BoardConfig/include \
-  -Ilibs/hardware/XteinkDetect/include \
-  libs/hardware/XteinkDetect/test/host/test_silkscreen_750_policy.cpp \
-  libs/hardware/XteinkDetect/src/XteinkDetect.cpp \
-  -o .cache/silkscreen-750-probe/test_policy
-.cache/silkscreen-750-probe/test_policy
+mkdir -p .cache/silkscreen-fixed-probe
+for panel in 750 576; do
+  c++ -std=c++17 -Wall -Wextra -Werror \
+    -DFREEINK_DEVICE_SILKSCREEN=1 -DSILKSCREEN_PANEL_${panel}=1 \
+    -Ilibs/hardware/XteinkDetect/test/host/stubs \
+    -Ilibs/hardware/BoardConfig/include \
+    -Ilibs/hardware/XteinkDetect/include \
+    libs/hardware/XteinkDetect/test/host/test_silkscreen_fixed_policy.cpp \
+    libs/hardware/XteinkDetect/src/XteinkDetect.cpp \
+    -o .cache/silkscreen-fixed-probe/test_policy_${panel} &&
+    .cache/silkscreen-fixed-probe/test_policy_${panel}
+done
 ```
 
 ## SD save recovery and USB Drive

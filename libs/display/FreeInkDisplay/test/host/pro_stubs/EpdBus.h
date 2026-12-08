@@ -36,13 +36,26 @@ class EpdBus {
     EpdBus* _bus;
   };
   std::vector<Write> writes;
-  bool transaction=false;
-  unsigned waits=0;
+  bool transaction = false;
+  bool busy = false;
+  bool assertBusyOnRefresh = false;
+  uint8_t holdBusyAfter = 0xff;
+  unsigned resets = 0;
+  unsigned waits = 0;
   std::vector<size_t> busyWaitWriteCounts;
-  void clear() { assert(!transaction); writes.clear(); waits=0; busyWaitWriteCounts.clear(); }
-  void begin(const EpdPins&, uint32_t, BusyPolarity, int8_t=-1, int8_t=-1) {}
-  void cmd(uint8_t c) { assert(!transaction); writes.push_back({c,{}}); }
-  void data(uint8_t b) { data(&b,1); }
+  void clear() {
+    assert(!transaction);
+    writes.clear();
+    waits = 0;
+    busyWaitWriteCounts.clear();
+  }
+  void begin(const EpdPins&, uint32_t, BusyPolarity, int8_t = -1, int8_t = -1) {}
+  void cmd(uint8_t c) {
+    assert(!transaction);
+    writes.push_back({c, {}});
+    if (c == 0x12 && assertBusyOnRefresh) busy = true;
+  }
+  void data(uint8_t b) { data(&b, 1); }
   void data(const uint8_t* p, uint16_t n) {
     assert(!transaction); ++writes.back().transactions;
     writes.back().bytes.insert(writes.back().bytes.end(),p,p+n);
@@ -51,12 +64,41 @@ class EpdBus {
   void fillPlane(uint8_t c, uint8_t v, uint16_t h, uint16_t wb) {
     cmd(c); auto txn = beginTxn(); writes.back().bytes.assign(size_t(h)*wb,v);
   }
-  void cmdData2(uint8_t c, uint8_t a, uint8_t b) { cmd(c); data(a); data(b); }
-  void cmdData(uint8_t c, const uint8_t* p, uint16_t n) { cmd(c); data(p,n); }
-  void reset(uint16_t=0) {}
-  void waitBusy(const char* =nullptr) { assert(!transaction); ++waits; busyWaitWriteCounts.push_back(writes.size()); }
-  void waitRefreshComplete(const char* =nullptr) { assert(!transaction); ++waits; }
-  bool isBusy() const { return false; }
+  void sendPlaneFlipped(uint8_t c, const uint8_t* p, uint16_t h, uint16_t wb) {
+    cmd(c);
+    auto txn = beginTxn();
+    for (uint16_t row = h; row > 0; --row) txn.writeBytes(p + size_t(row - 1) * wb, wb);
+  }
+  void sendPlaneFlippedInverted(uint8_t c, const uint8_t* p, uint16_t h, uint16_t wb) {
+    sendPlaneFlipped(c, p, h, wb);
+    for (auto& byte : writes.back().bytes) byte = static_cast<uint8_t>(~byte);
+  }
+  void cmdData2(uint8_t c, uint8_t a, uint8_t b) {
+    cmd(c);
+    data(a);
+    data(b);
+  }
+  void cmdData(uint8_t c, const uint8_t* p, uint16_t n) {
+    cmd(c);
+    data(p, n);
+  }
+  void reset(uint16_t = 0) {
+    ++resets;
+    busy = false;
+  }
+  void waitBusy(const char* = nullptr) {
+    assert(!transaction);
+    ++waits;
+    busyWaitWriteCounts.push_back(writes.size());
+    if (!writes.empty() && writes.back().command == holdBusyAfter) busy = true;
+  }
+  void waitRefreshComplete(const char* = nullptr) {
+    assert(!transaction);
+    ++waits;
+    if (assertBusyOnRefresh) busy = false;
+    if (!writes.empty() && writes.back().command == holdBusyAfter) busy = true;
+  }
+  bool isBusy() const { return busy; }
   EpdPins pins() const { return {}; }
   void setBusyWaitHooks(void (*)(), void (*)()) {}
   void setBusyWaitSliceHook(bool (*)(int8_t,uint8_t)) {}

@@ -95,6 +95,10 @@ void gpio_pulldown_dis(gpio_num_t);
 BOARDS = (
     ("4.26\" board", []),
     ("3.68\" variant", ["-DSILKSCREEN_PANEL_368=1", "-DFREEINK_CAP_TOUCH=0"]),
+    ("5.76-inch SSD2677", ["-DSILKSCREEN_PANEL_576=1"]),
+    ("4.5-inch SSD2677", ["-DSILKSCREEN_PANEL_450_SSD2677=1"]),
+    ("4.5-inch UC8179", ["-DSILKSCREEN_PANEL_450_UC8179=1"]),
+    ("4.5-inch external UC8279", ["-DSILKSCREEN_PANEL_450_UC8279=1"]),
 )
 
 
@@ -107,8 +111,8 @@ def main() -> None:
         (root / "stubs" / "Arduino.h").write_text(ARDUINO_H)
         (root / "stubs" / "driver" / "gpio.h").write_text(GPIO_H)
         (root / "sleep_panel_under_test.inc").write_text(production)
-        for label, flags in BOARDS:
-            exe = root / ("test_sleep_panel_" + ("variant" if flags else "board"))
+        for i, (label, flags) in enumerate(BOARDS):
+            exe = root / f"test_sleep_panel_{i}"
             subprocess.run(
                 [cxx, "-std=c++17", "-Wall", "-Wextra", "-Wno-unused-parameter", "-DFREEINK_DEVICE_SILKSCREEN=1", *flags,
                  "-I" + str(root), "-I" + str(root / "stubs"),

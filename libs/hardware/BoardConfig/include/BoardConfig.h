@@ -113,9 +113,60 @@ static_assert(!SILKSCREEN_PANEL_368 || FREEINK_DEVICE_SILKSCREEN,
 static_assert(SILKSCREEN_PANEL_750 == 0 || SILKSCREEN_PANEL_750 == 1, "SILKSCREEN_PANEL_750 must be 0 or 1");
 static_assert(!SILKSCREEN_PANEL_750 || FREEINK_DEVICE_SILKSCREEN,
               "SILKSCREEN_PANEL_750 needs -DFREEINK_DEVICE_SILKSCREEN=1");
-static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one Silkscreen panel variant");
 #define FREEINK_SILKSCREEN_750 (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_750)
 #define FREEINK_DRIVER_UC8179_750 FREEINK_SILKSCREEN_750
+
+// Experimental GDEH0576T81 on J2.
+#ifndef SILKSCREEN_PANEL_576
+#define SILKSCREEN_PANEL_576 0
+#endif
+static_assert(SILKSCREEN_PANEL_576 == 0 || SILKSCREEN_PANEL_576 == 1, "SILKSCREEN_PANEL_576 must be 0 or 1");
+static_assert(!SILKSCREEN_PANEL_576 || FREEINK_DEVICE_SILKSCREEN,
+              "SILKSCREEN_PANEL_576 needs -DFREEINK_DEVICE_SILKSCREEN=1");
+#define FREEINK_SILKSCREEN_576 (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_576)
+
+// Separate forced-controller tests for the 800x480 SE045ONQW24 sample.
+#ifndef SILKSCREEN_PANEL_450_UC8179
+#define SILKSCREEN_PANEL_450_UC8179 0
+#endif
+#ifndef SILKSCREEN_PANEL_450_SSD2677
+#define SILKSCREEN_PANEL_450_SSD2677 0
+#endif
+#ifndef SILKSCREEN_PANEL_450_UC8279
+#define SILKSCREEN_PANEL_450_UC8279 0
+#endif
+#ifndef SILKSCREEN_PANEL_450_UC8279_AA
+#define SILKSCREEN_PANEL_450_UC8279_AA 0
+#endif
+static_assert(SILKSCREEN_PANEL_450_UC8279_AA == 0 || SILKSCREEN_PANEL_450_UC8279_AA == 1,
+              "Silkscreen 4.5-inch UC8279 AA selector must be 0 or 1");
+static_assert(!SILKSCREEN_PANEL_450_UC8279_AA || (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_450_UC8279),
+              "Silkscreen 4.5-inch AA requires the external UC8279 profile");
+static_assert((SILKSCREEN_PANEL_450_UC8179 == 0 || SILKSCREEN_PANEL_450_UC8179 == 1) &&
+                  (SILKSCREEN_PANEL_450_SSD2677 == 0 || SILKSCREEN_PANEL_450_SSD2677 == 1) &&
+                  (SILKSCREEN_PANEL_450_UC8279 == 0 || SILKSCREEN_PANEL_450_UC8279 == 1),
+              "Silkscreen 4.5-inch selectors must be 0 or 1");
+static_assert(!(SILKSCREEN_PANEL_450_UC8179 || SILKSCREEN_PANEL_450_SSD2677 || SILKSCREEN_PANEL_450_UC8279) ||
+                  FREEINK_DEVICE_SILKSCREEN,
+              "Silkscreen 4.5-inch selectors need FREEINK_DEVICE_SILKSCREEN=1");
+static_assert(SILKSCREEN_PANEL_368 + SILKSCREEN_PANEL_750 + SILKSCREEN_PANEL_576 + SILKSCREEN_PANEL_450_UC8179 +
+                      SILKSCREEN_PANEL_450_SSD2677 + SILKSCREEN_PANEL_450_UC8279 <=
+                  1,
+              "Select only one Silkscreen panel variant");
+#define FREEINK_SILKSCREEN_450_UC8179 (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_450_UC8179)
+#define FREEINK_SILKSCREEN_450_SSD2677 (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_450_SSD2677)
+#define FREEINK_SILKSCREEN_450_UC8279 (FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_450_UC8279)
+#define FREEINK_SILKSCREEN_450_UC8279_AA (FREEINK_SILKSCREEN_450_UC8279 && SILKSCREEN_PANEL_450_UC8279_AA)
+#define FREEINK_SILKSCREEN_450 \
+  (FREEINK_SILKSCREEN_450_UC8179 || FREEINK_SILKSCREEN_450_SSD2677 || FREEINK_SILKSCREEN_450_UC8279)
+#define FREEINK_SILKSCREEN_SSD2677_MONO (FREEINK_SILKSCREEN_576 || FREEINK_SILKSCREEN_450_SSD2677)
+#define FREEINK_SILKSCREEN_FRONT_KEYS_ONLY (FREEINK_SILKSCREEN_750 || FREEINK_SILKSCREEN_576)
+#define FREEINK_SILKSCREEN_426                                                                             \
+  (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750 && !SILKSCREEN_PANEL_576 && \
+   !FREEINK_SILKSCREEN_450)
+#define FREEINK_SILKSCREEN_426_OR_450 (FREEINK_SILKSCREEN_426 || FREEINK_SILKSCREEN_450)
+#define FREEINK_SILKSCREEN_UC8279_800 (FREEINK_SILKSCREEN_426 || FREEINK_SILKSCREEN_450_UC8279)
+#define FREEINK_SILKSCREEN_UC8279_AA (FREEINK_SILKSCREEN_426 || FREEINK_SILKSCREEN_450_UC8279_AA)
 
 #ifndef FREEINK_DEVICE_METALIO_EINK4
 #define FREEINK_DEVICE_METALIO_EINK4 0
@@ -128,11 +179,13 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 #endif
 
 // --- 2) Coherence: exactly one MCU family, at least one device ---------------
-#if !(FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_M5 || \
-      FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER ||               \
-      FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 ||         \
-      FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4 || \
-      FREEINK_DEVICE_PICCO || FREEINK_DEVICE_SILKSCREEN || FREEINK_DEVICE_E1001)
+#define FREEINK_DEVICE_COUNT                                                                                    \
+  (!!FREEINK_DEVICE_X4 + !!FREEINK_DEVICE_X3 + !!FREEINK_DEVICE_X4PRO + !!FREEINK_DEVICE_X4CLASSIC +            \
+   !!FREEINK_DEVICE_M5 + !!FREEINK_DEVICE_MURPHY + !!FREEINK_DEVICE_DELINK + !!FREEINK_DEVICE_LILYGO +          \
+   !!FREEINK_DEVICE_M5PAPER + !!FREEINK_DEVICE_STICKY + !!FREEINK_DEVICE_PAPERMONO + !!FREEINK_DEVICE_PAPERS3 + \
+   !!FREEINK_DEVICE_MURPHY_M4 + !!FREEINK_DEVICE_EEGO_A4 + !!FREEINK_DEVICE_ONEPAGE + !!FREEINK_DEVICE_WS397 +  \
+   !!FREEINK_DEVICE_METALIO_EINK4 + !!FREEINK_DEVICE_PICCO + !!FREEINK_DEVICE_SILKSCREEN + !!FREEINK_DEVICE_E1001)
+#if FREEINK_DEVICE_COUNT == 0
 #error \
     "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, METALIO_EINK4, PICCO, SILKSCREEN, E1001) in your build env — see platformio.sample.ini."
 #endif
@@ -164,7 +217,7 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 // carries the X3's UC8279d panel and links that driver below instead.
 #if FREEINK_DEVICE_X4 || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || \
     FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750)
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_SILKSCREEN_426
 #define FREEINK_DRIVER_SSD1677 1
 #else
 #define FREEINK_DRIVER_SSD1677 0
@@ -177,13 +230,14 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 // UltraChip controller variants. Newer batches of several Xteink panels ship an
 // UltraChip controller in place of the original. Both are in the UC81xx KW
 // command family but are separate drivers (different power/LUT bring-up):
-//   * UC8279d — X3 (792x528), replaces the UC8253. Runs pure OTP waveforms.
+//   * UC8279d — X3 (792x528), replaces the UC8253. Uses external waveforms.
 //   * UC8179  — X4 / X4 Pro (800x480), replaces the SSD1677. Needs an explicit
 //     PLL/booster/VCOM bring-up.
 //   * UC8279 (800x480) — a second UltraChip variant of the X4 Pro panel
 //     (LUT_VER 0x02/0x68); its own driver (different PSR/PLL init, 1-byte CDI,
-//     gate offset, inverted AA planes). Silkscreen's custom 4.26" panel carries
-//     a UC8279D at the same geometry and runs on this driver too.
+//     gate offset, inverted AA planes).
+//   * Silkscreen UC8279 (800x480) — manufacturer initialization and B/W banks,
+//     zero-origin window and X3 gray banks, on the UC8279d driver.
 // Which controller a given unit runs is resolved at boot by the display-bus
 // probe (0x70 VER readback; NVS hw_calib/screenType is diagnostics-only) and the
 // matching driver is selected before display begin(). Link each driver wherever
@@ -191,18 +245,17 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 // panel and nothing else (its controller is fixed in its profile and never
 // probed), so it links that driver alone: not the UC8253, the SSD1677 or the
 // UC8279 X4 driver.
-#if FREEINK_DEVICE_X3 || FREEINK_SILKSCREEN_368
+#if FREEINK_DEVICE_X3 || FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_UC8279_800
 #define FREEINK_DRIVER_UC8279 1
 #else
 #define FREEINK_DRIVER_UC8279 0
 #endif
-#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC
+#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_SILKSCREEN_450_UC8179
 #define FREEINK_DRIVER_UC8179 1
 #else
 #define FREEINK_DRIVER_UC8179 0
 #endif
-#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
-    (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750)
+#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC
 #define FREEINK_DRIVER_UC8279_X4 1
 #else
 #define FREEINK_DRIVER_UC8279_X4 0
@@ -264,8 +317,7 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 #define FREEINK_TOUCH_DEVICE_SELECTED                                                                   \
   (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_STICKY || \
    FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || \
-   FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || \
-   (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750))
+   FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_SILKSCREEN_426_OR_450)
 #ifndef FREEINK_CAP_TOUCH
 #define FREEINK_CAP_TOUCH FREEINK_TOUCH_DEVICE_SELECTED
 #endif
@@ -286,15 +338,14 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 #define FREEINK_TOUCH_CHSC6X (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_MURPHY))
 #endif
 #ifndef FREEINK_TOUCH_GT911  // LilyGo T5 S3, M5Paper v1.1, PaperS3, Sticky, X4 Pro; Silkscreen alternate jumpers
-#define FREEINK_TOUCH_GT911                                                                              \
-  (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || \
-                         FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || \
-                         (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750 && SILKSCREEN_TOUCH_ALT_JUMPERS)))
+#define FREEINK_TOUCH_GT911                                                                                   \
+  (FREEINK_CAP_TOUCH &&                                                                                       \
+   (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERS3 || \
+    FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || (FREEINK_SILKSCREEN_426_OR_450 && SILKSCREEN_TOUCH_ALT_JUMPERS)))
 #endif
 #ifndef FREEINK_TOUCH_FT5X06  // Paper Mono and Silkscreen (FT6336 on the FT5x06 register set)
 #define FREEINK_TOUCH_FT5X06 \
-  (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_PAPERMONO || \
-                         (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750)))
+  (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_PAPERMONO || FREEINK_SILKSCREEN_426_OR_450))
 #endif
 #ifndef FREEINK_TOUCH_FT6336U  // Murphy M4
 #define FREEINK_TOUCH_FT6336U (FREEINK_CAP_TOUCH && (FREEINK_TOUCH_ALL_DRIVERS || FREEINK_DEVICE_MURPHY_M4))
@@ -498,14 +549,15 @@ static_assert(!(SILKSCREEN_PANEL_750 && SILKSCREEN_PANEL_368), "Select only one 
 
 // Place the facade framebuffer(s) in PSRAM (heap, MALLOC_CAP_SPIRAM) instead of
 // internal DRAM on every build with PSRAM (BOARD_HAS_PSRAM). M5Paper v1.1, Paper
-// Mono and Picco always have it: M5Paper's 63KB 540x960 framebuffer does not fit
-// in the classic ESP32's internal DRAM alongside the firmware. Allocation falls
+// Mono, Picco and Silkscreen 5.76 always have it. M5Paper's 63KB 540x960
+// framebuffer exceeds the classic ESP32's free internal DRAM. Allocation falls
 // back to internal DRAM when PSRAM is unavailable. Every bus reads the
 // framebuffer with the CPU, so no transfer DMAs from PSRAM.
 // (The prebuilt Arduino-ESP32 libs disable BSS-in-PSRAM, so this is a runtime
 // heap allocation, not EXT_RAM_BSS_ATTR.)
 #ifndef FREEINK_FB_PSRAM
-#if defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PICCO
+#if defined(BOARD_HAS_PSRAM) || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PICCO || \
+    FREEINK_SILKSCREEN_576
 #define FREEINK_FB_PSRAM 1
 #else
 #define FREEINK_FB_PSRAM 0
@@ -618,7 +670,8 @@ enum class DisplayController : uint8_t {
   IT8951 = 5,
   UC8279 = 6,
   UC8179 = 7,
-  UC8279C = 8  // EEGO A4 768x552 sibling of the UC8279 family (Uc8279cA4Driver)
+  UC8279C = 8,  // EEGO A4 768x552 sibling of the UC8279 family (Uc8279cA4Driver)
+  SSD2677 = 9
 };
 
 // Optional capacitive touch controller.
@@ -2655,7 +2708,7 @@ static_assert(SILKSCREEN_TOUCH_ALT_JUMPERS == 0 || SILKSCREEN_TOUCH_ALT_JUMPERS 
               "SILKSCREEN_TOUCH_ALT_JUMPERS is 0 (default jumpers, FT6336U) or 1 (alternate jumpers, GT911 fallback)");
 // Panel controller override for a unit whose probe misbehaves:
 // -DSILKSCREEN_DISPLAY_CONTROLLER=ssd1677 or =uc8279 runs that controller and
-// skips the probe. UC8179 is not linked into this build, so it cannot be named.
+// skips the probe. The separate 4.5-inch tests select their fixed driver below.
 // The 3.68" variant (SILKSCREEN_PANEL_368) has no such choice: its controller is the
 // X3's UC8279d, fixed in SILKSCREEN_368, and it never probes. =uc8279 is accepted
 // there and changes nothing (an env that already sets it keeps building); =uc8253 and
@@ -2667,7 +2720,19 @@ constexpr DisplayController uc8279 = DisplayController::UC8279;
 constexpr DisplayController SSD1677 = ssd1677;
 constexpr DisplayController UC8253 = uc8253;
 constexpr DisplayController UC8279 = uc8279;
-#ifdef SILKSCREEN_DISPLAY_CONTROLLER
+#if FREEINK_SILKSCREEN_450 && defined(SILKSCREEN_DISPLAY_CONTROLLER)
+#error "Silkscreen 4.5-inch tests fix the controller; remove SILKSCREEN_DISPLAY_CONTROLLER"
+#endif
+#if FREEINK_SILKSCREEN_450_UC8179
+constexpr bool FORCED = true;
+constexpr DisplayController CONTROLLER = DisplayController::UC8179;
+#elif FREEINK_SILKSCREEN_450_SSD2677
+constexpr bool FORCED = true;
+constexpr DisplayController CONTROLLER = DisplayController::SSD2677;
+#elif FREEINK_SILKSCREEN_450_UC8279
+constexpr bool FORCED = true;
+constexpr DisplayController CONTROLLER = DisplayController::UC8279;
+#elif defined(SILKSCREEN_DISPLAY_CONTROLLER)
 constexpr bool FORCED = true;
 constexpr DisplayController CONTROLLER = SILKSCREEN_DISPLAY_CONTROLLER;
 #else
@@ -2710,7 +2775,8 @@ constexpr BoardProfile SILKSCREEN = {
                 .powerEnable = PIN_UNASSIGNED,
                 .busyPullDown = true,
                 .busyPullUp = true},
-    .displaySpiHz = 20000000,  // 20 MHz: the SSD1677 driver default since upstream moved it from 40 MHz; named so a default change cannot move this board
+    .displaySpiHz =
+        FREEINK_SILKSCREEN_450 ? 10000000 : 20000000,  // 4.5-inch tests use 10 MHz; normal builds keep 20 MHz
     // SD: SPI pins unused (4-bit SDMMC below). IO10 SD_ACTIVATE gates SD_VDD through
     // Q7 and is active-LOW: LOW = card powered (§5).
     .sd = {.sclk = PIN_UNASSIGNED,
@@ -3017,8 +3083,7 @@ static_assert(SILKSCREEN.input.powerExternalPull,
 // needs the touch code. A board with no tail loses nothing, since the probe caches
 // it as absent. The 3.68" variant has no J4 and no tail: its profile is NO_TOUCH
 // (asserted below), so it builds without the touch code, and must.
-static_assert(FREEINK_CAP_TOUCH || !FREEINK_DEVICE_SILKSCREEN || SILKSCREEN_PANEL_368 || SILKSCREEN_PANEL_750 ||
-                  !SILKSCREEN.touch.hibernateInSleep,
+static_assert(FREEINK_CAP_TOUCH || !FREEINK_SILKSCREEN_426_OR_450 || !SILKSCREEN.touch.hibernateInSleep,
               "Silkscreen needs FREEINK_CAP_TOUCH: a fitted touch tail must be hibernated before deep sleep");
 // The eight keys exist only as ADC-ladder data.
 static_assert(FREEINK_CAP_ADC_LADDERS || !FREEINK_DEVICE_SILKSCREEN,
@@ -3125,8 +3190,19 @@ constexpr bool sameProfile(const BoardProfile& a, const BoardProfile& b) {
 
 constexpr BoardProfile SILKSCREEN_368 = silkscreen_368::derive(SILKSCREEN);
 
+namespace silkscreen_front_keys {
+constexpr BoardProfile derive(BoardProfile panel) {
+  panel.input.power = PIN_UNASSIGNED;
+  panel.input.up = PIN_UNASSIGNED;
+  panel.input.down = PIN_UNASSIGNED;
+  panel.adcLadders.ladders[1] = {};
+  panel.power.powerPinIdleCheck = false;
+  return panel;
+}
+}  // namespace silkscreen_front_keys
+
 constexpr BoardProfile SILKSCREEN_750 = [] {
-  auto panel = SILKSCREEN;
+  auto panel = silkscreen_front_keys::derive(SILKSCREEN);
   panel.name = "silkscreen_750";
   panel.displayController = DisplayController::UC8179;
   panel.displaySpiHz = 10000000;
@@ -3142,7 +3218,7 @@ static_assert(SILKSCREEN_750.displayWidth == 800 && SILKSCREEN_750.displayHeight
               "Silkscreen 7.5-inch requires the 800x480 GDEY075T7");
 static_assert(silkscreen_368::same(SILKSCREEN_750.display, SILKSCREEN.display) &&
                   silkscreen_368::same(SILKSCREEN_750.sdmmc, SILKSCREEN.sdmmc) &&
-                  silkscreen_368::same(SILKSCREEN_750.input, SILKSCREEN.input) &&
+                  silkscreen_368::same(SILKSCREEN_750.input, silkscreen_front_keys::derive(SILKSCREEN).input) &&
                   silkscreen_368::sameParkedPins(SILKSCREEN_750, SILKSCREEN),
               "Silkscreen 7.5-inch retains the board wiring and parked pins");
 static_assert(!FREEINK_SILKSCREEN_750 || (!FREEINK_CAP_TOUCH && !SILKSCREEN_TOUCH_ALT_JUMPERS),
@@ -3153,6 +3229,53 @@ static_assert(!FREEINK_SILKSCREEN_750 || (!FREEINK_DRIVER_SSD1677 && !FREEINK_DR
               "SILKSCREEN_PANEL_750 links only the GDEY075T7 UC8179 driver");
 static_assert(!FREEINK_SILKSCREEN_750 || !silkscreen_display::FORCED,
               "SILKSCREEN_PANEL_750 fixes UC8179; remove SILKSCREEN_DISPLAY_CONTROLLER");
+
+constexpr BoardProfile SILKSCREEN_576 = [] {
+  auto panel = silkscreen_front_keys::derive(SILKSCREEN);
+  panel.name = "silkscreen_576";
+  panel.displayWidth = 920;
+  panel.displayHeight = 680;
+  panel.displayController = DisplayController::SSD2677;
+  panel.displaySpiHz = 10000000;
+  panel.display.busyPullDown = false;
+  panel.display.busyPullUp = true;
+  panel.touch = NO_TOUCH;
+  panel.displayProbe.forced = true;
+  panel.displayProbe.cacheAcrossDeepSleep = false;
+  return panel;
+}();
+static_assert(SILKSCREEN_750.input.power == PIN_UNASSIGNED && SILKSCREEN_576.input.power == PIN_UNASSIGNED &&
+                  SILKSCREEN_750.adcLadders.ladders[1].pin == PIN_UNASSIGNED &&
+                  SILKSCREEN_576.adcLadders.ladders[1].pin == PIN_UNASSIGNED &&
+                  SILKSCREEN_750.adcLadders.ladders[0].pin == 1 &&
+                  SILKSCREEN_576.adcLadders.ladders[0].keys[0].button == LadderButton::Right &&
+                  SILKSCREEN_750.adcLadders.ladders[0].count == 4 && SILKSCREEN_576.adcLadders.ladders[0].count == 4,
+              "Large Silkscreen panels use four front keys and IO1 Right wake, without side or power keys");
+static_assert(SILKSCREEN_750.input.up < 0 && SILKSCREEN_750.input.down < 0 && SILKSCREEN_576.input.up < 0 &&
+                  SILKSCREEN_576.input.down < 0 && SILKSCREEN_576.adcLadders.ladders[0].pin == 1 &&
+                  SILKSCREEN_750.adcLadders.ladders[0].keys[0].button == LadderButton::Right &&
+                  SILKSCREEN_750.adcLadders.ladders[0].keys[0].maxMv <= 200 &&
+                  SILKSCREEN_576.adcLadders.ladders[0].keys[0].maxMv <= 200,
+              "Front-key-only profiles must not restore side inputs or move the low-level wake key");
+static_assert(!FREEINK_SILKSCREEN_576 || (!FREEINK_CAP_TOUCH && !SILKSCREEN_TOUCH_ALT_JUMPERS &&
+                                          !FREEINK_CAP_FRONTLIGHT && !FREEINK_CAP_WARMLIGHT),
+              "SILKSCREEN_PANEL_576 has no touch or frontlight hardware");
+static_assert(!FREEINK_SILKSCREEN_576 || FREEINK_DEVICE_COUNT == 1,
+              "SILKSCREEN_PANEL_576 requires a Silkscreen-only build");
+static_assert(!FREEINK_SILKSCREEN_450 || FREEINK_DEVICE_COUNT == 1,
+              "Silkscreen 4.5-inch tests require a Silkscreen-only build");
+static_assert(!FREEINK_SILKSCREEN_450_UC8279 || (FREEINK_DRIVER_UC8279 && !FREEINK_DRIVER_UC8279_X4 &&
+                                                 !FREEINK_DRIVER_UC8179 && !FREEINK_DRIVER_SSD1677),
+              "Silkscreen external-waveform UC8279 test links only the UC8279d driver");
+static_assert(!FREEINK_SILKSCREEN_576 || !silkscreen_display::FORCED,
+              "SILKSCREEN_PANEL_576 fixes SSD2677; remove SILKSCREEN_DISPLAY_CONTROLLER");
+
+constexpr BoardProfile SILKSCREEN_COMPILED = [] {
+  if constexpr (FREEINK_SILKSCREEN_368) return SILKSCREEN_368;
+  if constexpr (FREEINK_SILKSCREEN_750) return SILKSCREEN_750;
+  if constexpr (FREEINK_SILKSCREEN_576) return SILKSCREEN_576;
+  return SILKSCREEN;
+}();
 
 // The 3.68" framebuffer is 99 bytes a row, 52,272 bytes in all (the X3's X3_BUFFER_SIZE).
 static_assert(SILKSCREEN_368.displayWidth / 8 == 99 &&
@@ -3210,50 +3333,43 @@ static_assert(!FREEINK_SILKSCREEN_368 || (FREEINK_DRIVER_UC8279 && !FREEINK_DRIV
               "SSD1677 or the UC8279 X4 driver): do not combine it with a device that needs them");
 
 // Largest framebuffer (bytes) over the devices compiled into this build, derived
-// from the profiles above. The display facade sizes its static framebuffer to
-// this so one binary holds whichever panel is runtime-selected; a single-device
-// build gets exactly that panel's size. Adding a device adds one term here — no
-// device names leak into the display code.
+// from the profiles above. The display facade allocates for the active panel.
 constexpr uint32_t cmax(uint32_t a, uint32_t b) { return a > b ? a : b; }
 constexpr uint32_t panelBytes(const BoardProfile& p) {
   return static_cast<uint32_t>(p.displayWidth / 8) * p.displayHeight;
 }
-constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
-    cmax(cmax(FREEINK_DEVICE_X4 ? panelBytes(XTEINK_X4) : 0u, FREEINK_DEVICE_X3 ? panelBytes(XTEINK_X3) : 0u),
-         cmax(FREEINK_DEVICE_M5 ? panelBytes(M5STACK_PAPER_COLOR) : 0u,
-              FREEINK_DEVICE_MURPHY ? panelBytes(MURPHY_M3) : 0u)),
-    cmax(cmax(cmax(FREEINK_DEVICE_DELINK ? panelBytes(DE_LINK) : 0u,
-                   FREEINK_DEVICE_LILYGO ? panelBytes(LILYGO_T5S3) : 0u),
-              cmax(FREEINK_DEVICE_M5PAPER ? panelBytes(M5PAPER_V11) : 0u,
-                   cmax(FREEINK_DEVICE_X4PRO ? panelBytes(XTEINK_X4_PRO) : 0u,
-                        FREEINK_DEVICE_X4CLASSIC ? panelBytes(XTEINK_X4_CLASSIC) : 0u))),
-         cmax(cmax(FREEINK_DEVICE_STICKY ? panelBytes(STICKY) : 0u,
-                   FREEINK_DEVICE_PAPERMONO ? panelBytes(PAPER_MONO) : 0u),
-              cmax(cmax(FREEINK_DEVICE_PAPERS3 ? panelBytes(M5PAPER_S3) : 0u,
-                        FREEINK_DEVICE_MURPHY_M4 ? panelBytes(MURPHY_M4) : 0u),
-                   cmax(cmax(FREEINK_DEVICE_EEGO_A4 ? panelBytes(EEGO_A4) : 0u,
-                             FREEINK_DEVICE_ONEPAGE ? panelBytes(ONEPAGE) : 0u),
-                        cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
-                             cmax(FREEINK_DEVICE_METALIO_EINK4 ? panelBytes(METALIO_EINK4) : 0u,
-                                  cmax(FREEINK_DEVICE_PICCO ? panelBytes(PICCO) : 0u,
-                                       FREEINK_DEVICE_SILKSCREEN
-                                           ? panelBytes(SILKSCREEN_PANEL_368 ? SILKSCREEN_368 : SILKSCREEN)
-                                           : (FREEINK_DEVICE_E1001 ? panelBytes(SEEED_E1001) : 0u)))))))));
+constexpr uint32_t MAX_FRAMEBUFFER_BYTES =
+    cmax(cmax(cmax(FREEINK_DEVICE_X4 ? panelBytes(XTEINK_X4) : 0u, FREEINK_DEVICE_X3 ? panelBytes(XTEINK_X3) : 0u),
+              cmax(FREEINK_DEVICE_M5 ? panelBytes(M5STACK_PAPER_COLOR) : 0u,
+                   FREEINK_DEVICE_MURPHY ? panelBytes(MURPHY_M3) : 0u)),
+         cmax(cmax(cmax(FREEINK_DEVICE_DELINK ? panelBytes(DE_LINK) : 0u,
+                        FREEINK_DEVICE_LILYGO ? panelBytes(LILYGO_T5S3) : 0u),
+                   cmax(FREEINK_DEVICE_M5PAPER ? panelBytes(M5PAPER_V11) : 0u,
+                        cmax(FREEINK_DEVICE_X4PRO ? panelBytes(XTEINK_X4_PRO) : 0u,
+                             FREEINK_DEVICE_X4CLASSIC ? panelBytes(XTEINK_X4_CLASSIC) : 0u))),
+              cmax(cmax(FREEINK_DEVICE_STICKY ? panelBytes(STICKY) : 0u,
+                        FREEINK_DEVICE_PAPERMONO ? panelBytes(PAPER_MONO) : 0u),
+                   cmax(cmax(FREEINK_DEVICE_PAPERS3 ? panelBytes(M5PAPER_S3) : 0u,
+                             FREEINK_DEVICE_MURPHY_M4 ? panelBytes(MURPHY_M4) : 0u),
+                        cmax(cmax(FREEINK_DEVICE_EEGO_A4 ? panelBytes(EEGO_A4) : 0u,
+                                  FREEINK_DEVICE_ONEPAGE ? panelBytes(ONEPAGE) : 0u),
+                             cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
+                                  cmax(FREEINK_DEVICE_METALIO_EINK4 ? panelBytes(METALIO_EINK4) : 0u,
+                                       cmax(FREEINK_DEVICE_PICCO ? panelBytes(PICCO) : 0u,
+                                            FREEINK_DEVICE_SILKSCREEN
+                                                ? panelBytes(SILKSCREEN_COMPILED)
+                                                : (FREEINK_DEVICE_E1001 ? panelBytes(SEEED_E1001) : 0u)))))))));
 // A 3.68" build sizes its framebuffer from SILKSCREEN_368, not the 4.26" profile it derives from.
 static_assert(!FREEINK_SILKSCREEN_368 || MAX_FRAMEBUFFER_BYTES >= 52272u,
               "the Silkscreen 3.68\" build's framebuffer must hold 52,272 bytes");
+static_assert(!FREEINK_SILKSCREEN_576 || MAX_FRAMEBUFFER_BYTES >= 78200u,
+              "the Silkscreen 5.76-inch build's framebuffer must hold 78,200 bytes");
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
 // is the boot default until the consumer calls selectDevice().
 #if FREEINK_DEVICE_SILKSCREEN
-#if SILKSCREEN_PANEL_368
-constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_368;
-#elif SILKSCREEN_PANEL_750
-constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_750;
-#else
-constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN;
-#endif
+constexpr BoardProfile DEFAULT_DEVICE = SILKSCREEN_COMPILED;
 #elif FREEINK_DEVICE_METALIO_EINK4
 constexpr BoardProfile DEFAULT_DEVICE = METALIO_EINK4;
 #elif FREEINK_DEVICE_E1001
@@ -3307,10 +3423,12 @@ static_assert(!FREEINK_SILKSCREEN_368 ||
                    silkscreen_368::sameProfile(DEFAULT_DEVICE, SILKSCREEN_368)),
               "the Silkscreen 3.68\" build must boot as SILKSCREEN_368 (792x528, no touch, \"silkscreen_368\"): "
               "DEFAULT_DEVICE is the profile ACTIVE starts as");
-static_assert(FREEINK_SILKSCREEN_368 || FREEINK_SILKSCREEN_750 || silkscreen_368::sameProfile(DEFAULT_DEVICE, SILKSCREEN),
+static_assert(!FREEINK_SILKSCREEN_426_OR_450 || silkscreen_368::sameProfile(DEFAULT_DEVICE, SILKSCREEN),
               "the Silkscreen 4.26\" build must boot as SILKSCREEN: DEFAULT_DEVICE is the profile ACTIVE starts as");
 static_assert(!FREEINK_SILKSCREEN_750 || silkscreen_368::sameProfile(DEFAULT_DEVICE, SILKSCREEN_750),
               "the Silkscreen 7.5-inch build must boot as SILKSCREEN_750");
+static_assert(!FREEINK_SILKSCREEN_576 || silkscreen_368::sameProfile(DEFAULT_DEVICE, SILKSCREEN_576),
+              "the Silkscreen 5.76-inch build must boot as SILKSCREEN_576");
 #endif
 
 // True when this build compiles InputManager's driver for `c` (FREEINK_TOUCH_*).
@@ -3363,9 +3481,9 @@ FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_ONEPAGE, ONEPAGE);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_METALIO_EINK4, METALIO_EINK4);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_WS397, WS_EPAPER_397);
 FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_PICCO, PICCO);
-FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750, SILKSCREEN);
-FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_SILKSCREEN && SILKSCREEN_PANEL_368, SILKSCREEN_368);
-#if FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750
+FREEINK_CHECK_TOUCH_DRIVER(FREEINK_SILKSCREEN_426_OR_450, SILKSCREEN);
+FREEINK_CHECK_TOUCH_DRIVER(FREEINK_DEVICE_SILKSCREEN&& SILKSCREEN_PANEL_368, SILKSCREEN_368);
+#if FREEINK_SILKSCREEN_426_OR_450
 static_assert(touchDriverCompiled(SILKSCREEN.touch.fallbackController),
               "Silkscreen touch fallback has no InputManager driver in this build (see FREEINK_TOUCH_*)");
 #endif
@@ -3481,13 +3599,7 @@ inline bool selectDevice(Board which) {
 #endif
 #if FREEINK_DEVICE_SILKSCREEN
     case Board::Silkscreen:
-#if SILKSCREEN_PANEL_368
-      ACTIVE = SILKSCREEN_368;  // same board value; the profile carries the 3.68" panel
-#elif SILKSCREEN_PANEL_750
-      ACTIVE = SILKSCREEN_750;
-#else
-      ACTIVE = SILKSCREEN;
-#endif
+      ACTIVE = SILKSCREEN_COMPILED;
       break;
 #endif
 #if FREEINK_DEVICE_E1001
@@ -3774,14 +3886,17 @@ constexpr bool rtcIdentityCheck() { return false; }
 #endif
 // The 4.26" board's probe maps every UltraChip answer to the UC8279 X4 driver. The 3.68" variant's
 // UltraChip answer is the X3's UC8279d, whose driver (Uc8279Driver) is asserted linked with the profile.
-static_assert(!FREEINK_DEVICE_SILKSCREEN || SILKSCREEN_PANEL_368 || SILKSCREEN_PANEL_750 || FREEINK_DRIVER_UC8279_X4,
-              "Silkscreen's probe maps every UltraChip answer to the UC8279 driver, which must be linked");
+static_assert(!FREEINK_SILKSCREEN_426 ||
+                  (FREEINK_DRIVER_UC8279 && FREEINK_SILKSCREEN_UC8279_AA && !FREEINK_DRIVER_UC8279_X4),
+              "Silkscreen's UC8279 probe result must use its external-waveform driver with AA");
 
 // Part names, for logs and diagnostics screens.
 inline const char* controllerPartName(const DisplayController controller) {
   switch (controller) {
     case DisplayController::SSD1677:
       return "SSD1677";
+    case DisplayController::SSD2677:
+      return "SSD2677";
     case DisplayController::UC8253:
       return "UC8253";
     case DisplayController::ED2208:
