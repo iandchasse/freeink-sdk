@@ -96,6 +96,17 @@ CASES = [
             'static_assert(!BoardConfig::DEFAULT_DEVICE.displayProbe.cacheAcrossDeepSleep);\n'
             'static_assert(BoardConfig::MAX_FRAMEBUFFER_BYTES == 48000);\n'
             'static_assert(FREEINK_DRIVER_UC8179_750 && !FREEINK_CAP_TOUCH);\n'),
+    *[Case(f"{label} full controls", flags,
+           tu='static_assert(FREEINK_SILKSCREEN_LARGE_PANEL && !FREEINK_SILKSCREEN_FRONT_KEYS_ONLY);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.input.power == 18);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[0].pin == 1);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].pin == 4);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].count == 4);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].keys[0].button == BoardConfig::LadderButton::Down);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].keys[1].button == BoardConfig::LadderButton::Up);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].keys[2].button == BoardConfig::LadderButton::Down);\n'
+              'static_assert(BoardConfig::DEFAULT_DEVICE.adcLadders.ladders[1].keys[3].button == BoardConfig::LadderButton::Up);\n')
+      for label, flags in (("7.5-inch", V750), ("5.76-inch", V576))],
     Case("7.5-inch experimental with touch", V750 + ["-DFREEINK_CAP_TOUCH=1"],
          refused="SILKSCREEN_PANEL_750 has no touch hardware"),
     Case("7.5-inch experimental with alternate touch jumpers", V750 + ["-DSILKSCREEN_TOUCH_ALT_JUMPERS=1"],

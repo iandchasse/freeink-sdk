@@ -163,7 +163,10 @@ static_assert(SILKSCREEN_PANEL_368 + SILKSCREEN_PANEL_750 + SILKSCREEN_PANEL_576
 #define FREEINK_SILKSCREEN_450 \
   (FREEINK_SILKSCREEN_450_UC8179 || FREEINK_SILKSCREEN_450_SSD2677 || FREEINK_SILKSCREEN_450_UC8279)
 #define FREEINK_SILKSCREEN_SSD2677_MONO (FREEINK_SILKSCREEN_576 || FREEINK_SILKSCREEN_450_SSD2677)
-#define FREEINK_SILKSCREEN_FRONT_KEYS_ONLY (FREEINK_SILKSCREEN_750 || FREEINK_SILKSCREEN_576)
+#define FREEINK_SILKSCREEN_LARGE_PANEL (FREEINK_SILKSCREEN_750 || FREEINK_SILKSCREEN_576)
+// Retain the four-key fallback for boards without the remaining controls.
+// #define FREEINK_SILKSCREEN_FRONT_KEYS_ONLY FREEINK_SILKSCREEN_LARGE_PANEL
+#define FREEINK_SILKSCREEN_FRONT_KEYS_ONLY 0
 #define FREEINK_SILKSCREEN_426                                                                             \
   (FREEINK_DEVICE_SILKSCREEN && !SILKSCREEN_PANEL_368 && !SILKSCREEN_PANEL_750 && !SILKSCREEN_PANEL_576 && \
    !FREEINK_SILKSCREEN_450)
@@ -3160,7 +3163,8 @@ constexpr BoardProfile derive(BoardProfile panel) {
 }  // namespace silkscreen_front_keys
 
 constexpr BoardProfile SILKSCREEN_750 = [] {
-  auto panel = silkscreen_front_keys::derive(SILKSCREEN);
+  auto panel = SILKSCREEN;
+  // Four-key fallback: auto panel = silkscreen_front_keys::derive(SILKSCREEN);
   panel.name = "silkscreen_750";
   panel.displayController = DisplayController::UC8179;
   panel.displaySpiHz = 10000000;
@@ -3176,7 +3180,7 @@ static_assert(SILKSCREEN_750.displayWidth == 800 && SILKSCREEN_750.displayHeight
               "Silkscreen 7.5-inch requires the 800x480 GDEY075T7");
 static_assert(silkscreen_368::same(SILKSCREEN_750.display, SILKSCREEN.display) &&
                   silkscreen_368::same(SILKSCREEN_750.sdmmc, SILKSCREEN.sdmmc) &&
-                  silkscreen_368::same(SILKSCREEN_750.input, silkscreen_front_keys::derive(SILKSCREEN).input) &&
+                  silkscreen_368::same(SILKSCREEN_750.input, SILKSCREEN.input) &&
                   silkscreen_368::sameParkedPins(SILKSCREEN_750, SILKSCREEN),
               "Silkscreen 7.5-inch retains the board wiring and parked pins");
 static_assert(!FREEINK_SILKSCREEN_750 || (!FREEINK_CAP_TOUCH && !SILKSCREEN_TOUCH_ALT_JUMPERS),
@@ -3189,7 +3193,8 @@ static_assert(!FREEINK_SILKSCREEN_750 || !silkscreen_display::FORCED,
               "SILKSCREEN_PANEL_750 fixes UC8179; remove SILKSCREEN_DISPLAY_CONTROLLER");
 
 constexpr BoardProfile SILKSCREEN_576 = [] {
-  auto panel = silkscreen_front_keys::derive(SILKSCREEN);
+  auto panel = SILKSCREEN;
+  // Four-key fallback: auto panel = silkscreen_front_keys::derive(SILKSCREEN);
   panel.name = "silkscreen_576";
   panel.displayWidth = 920;
   panel.displayHeight = 680;
@@ -3202,6 +3207,7 @@ constexpr BoardProfile SILKSCREEN_576 = [] {
   panel.displayProbe.cacheAcrossDeepSleep = false;
   return panel;
 }();
+#if FREEINK_SILKSCREEN_FRONT_KEYS_ONLY
 static_assert(SILKSCREEN_750.input.power == PIN_UNASSIGNED && SILKSCREEN_576.input.power == PIN_UNASSIGNED &&
                   SILKSCREEN_750.adcLadders.ladders[1].pin == PIN_UNASSIGNED &&
                   SILKSCREEN_576.adcLadders.ladders[1].pin == PIN_UNASSIGNED &&
@@ -3215,6 +3221,16 @@ static_assert(SILKSCREEN_750.input.up < 0 && SILKSCREEN_750.input.down < 0 && SI
                   SILKSCREEN_750.adcLadders.ladders[0].keys[0].maxMv <= 200 &&
                   SILKSCREEN_576.adcLadders.ladders[0].keys[0].maxMv <= 200,
               "Front-key-only profiles must not restore side inputs or move the low-level wake key");
+#else
+static_assert(silkscreen_368::same(SILKSCREEN_750.input, SILKSCREEN.input) &&
+                  silkscreen_368::same(SILKSCREEN_576.input, SILKSCREEN.input) &&
+                  SILKSCREEN_750.adcLadders.ladders[1].pin == 4 && SILKSCREEN_576.adcLadders.ladders[1].pin == 4 &&
+                  SILKSCREEN_750.adcLadders.ladders[1].count == 4 && SILKSCREEN_576.adcLadders.ladders[1].count == 4 &&
+                  SILKSCREEN_750.input.power == 18 && SILKSCREEN_576.input.power == 18 &&
+                  SILKSCREEN_750.power.powerPinIdleCheck == SILKSCREEN.power.powerPinIdleCheck &&
+                  SILKSCREEN_576.power.powerPinIdleCheck == SILKSCREEN.power.powerPinIdleCheck,
+              "Large Silkscreen panels retain both key ladders, both Up/Down pairs and the power button");
+#endif
 static_assert(!FREEINK_SILKSCREEN_576 || (!FREEINK_CAP_TOUCH && !SILKSCREEN_TOUCH_ALT_JUMPERS &&
                                           !FREEINK_CAP_FRONTLIGHT && !FREEINK_CAP_WARMLIGHT),
               "SILKSCREEN_PANEL_576 has no touch or frontlight hardware");
