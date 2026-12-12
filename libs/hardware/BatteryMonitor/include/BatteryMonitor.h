@@ -69,7 +69,9 @@ public:
     // Read the battery voltage in volts (accounts for divider)
     double readVolts() const;
 
-    // True when the battery is actively charging. Sources by backend:
+    // On Silkscreen this exposes CHG assertion. BQ21040 temperature pauses can
+    // have the same level as charging, so readStatus().chargingKnown is false
+    // in the shared CHG band. Other boards use these charger/gauge observations:
     //   * ADC boards: the MCP73832-style charge-status pin (LOW = charging),
     //     else an I2C charger IC's CHRG_STAT when one is configured (Picco's
     //     SGM41562, or the AW32001 some Picco units carry instead); false when
@@ -105,15 +107,12 @@ public:
     // Low-battery cutoff (BoardConfig::PowerConfig::lowBatteryCutoffMv, ADC
     // backend only). Takes one averaged reading per call, at most one per second
     // (a sooner call repeats the last verdict), and returns true once
-    // CUTOFF_SAMPLES consecutive readings are at or below the cutoff. It never
-    // fires while the charge-status ladder reports external power (USB idle,
-    // charging, complete or the no-battery blink), nor on a reading below
-    // CELL_PRESENT_MIN_MV (no cell: P+ reads about 0 V on USB). The divider taps
-    // P+ behind the protection FETs and reads low under load, so with `radioOn`
-    // a reading is judged against the cutoff minus
-    // PowerConfig::cutoffRadioAllowanceMv. Call from one task. `known` is false
-    // when no reading was judged against the cutoff (no cutoff, external power,
-    // no cell); `millivolts` receives the last reading.
+    // CUTOFF_SAMPLES consecutive readings are at or below the cutoff. Silkscreen
+    // judges P+ in the shared CHG band, which can include weak USB. Confirmed
+    // USB-idle and legacy Complete/NoBattery states keep their exemptions. Other
+    // profiles retain their external-power and CELL_PRESENT_MIN_MV exemptions.
+    // A radio load uses the board's cutoffRadioAllowanceMv. Call from one task.
+    // known is false for an exempt or unsupported reading.
     static constexpr uint8_t CUTOFF_SAMPLES = 3;
     static constexpr uint16_t CELL_PRESENT_MIN_MV = 2500;
     bool isBelowCutoff(bool* known = nullptr, uint16_t* millivolts = nullptr, bool radioOn = false) const;
@@ -123,7 +122,7 @@ public:
     // most every minIntervalMs) and updates the decoded state; call it from the
     // main loop only. chargeStatus() returns the cached state without touching
     // the ADC, so any task may call it. Unknown on boards without a ladder.
-    // With a lowBatteryCutoffMv, a decoded Charging or Complete while P+ stays at
+    // On other boards with a lowBatteryCutoffMv, Charging or Complete while P+ stays at
     // or below the cutoff without rising for 5 min (sampled once a minute) is
     // reported as OnBattery: a real charge lifts P+.
     static void pollChargeStatus();
@@ -131,6 +130,9 @@ public:
     // True once the ladder has decoded a state this boot and then lost it
     // (ChargeStatusLadder::unknownHoldSamples readings outside every window).
     static bool chargeStatusLost();
+    // Recent raw high AND debounced USB/CHG-released state on either Silkscreen
+    // charger. fresh also checks the ADC now, without advancing the debouncer.
+    static bool confirmedExternalIdle(bool fresh = false);
 
 #if FREEINK_DIAGNOSTICS
     // Charge-status ladder internals, for a bring-up screen that must not take

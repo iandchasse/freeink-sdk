@@ -16,9 +16,12 @@
 // selectDevice); ACTIVE defaults to a compile-time default until then.
 
 #include <Arduino.h>
-#include <initializer_list>
 #include <driver/gpio.h>  // gpio_hold_dis in releaseSdRail()
 #include <esp_rom_sys.h>  // esp_rom_printf in holdPowerRails()
+
+#include <initializer_list>
+
+#include "Bq21040Status.h"
 
 // ============================================================================
 // Build composition — devices x capabilities
@@ -849,39 +852,6 @@ struct AdcLadderConfig {
   uint8_t stableSamples = 2;   // identical decodes (polls >= 5 ms apart) before a key commits
 };
 
-// Analog charge-status decoding (a charger's status pins encoded on one ADC pin).
-enum class ChargeState : uint8_t { Unknown, OnBattery, Charging, Complete, ExternalIdle, NoBattery };
-
-struct ChargeLadderWindow {
-  uint16_t minMv;  // inclusive
-  uint16_t maxMv;  // inclusive
-  ChargeState state;
-};
-
-// A charge-status ladder on one ADC pin, read with no internal pulls at 11 dB. The
-// node is slow, so it is sampled at most every minIntervalMs and not before
-// settleAfterBootMs of uptime. A state changes after debounceSamples agreeing
-// samples; readings outside every window keep the last state. Complete is
-// reported only after completeStableSamples consecutive in-window samples, and
-// in-window readings that swing by blinkDeltaMv or more report NoBattery (a
-// charger blinking between two states with no cell). The first in-window
-// sample after entering the Complete window may sit on the node's settling tail,
-// so the swing is measured from the second one.
-struct ChargeStatusLadder {
-  int8_t pin = PIN_UNASSIGNED;
-  uint8_t count = 0;
-  ChargeLadderWindow windows[4] = {};
-  uint16_t minIntervalMs = 1000;
-  uint16_t settleAfterBootMs = 500;
-  uint8_t debounceSamples = 2;
-  uint8_t completeStableSamples = 8;
-  uint16_t blinkDeltaMv = 70;
-  uint8_t oversample = 16;
-  // Consecutive readings outside every window after which the last state is
-  // dropped and the ladder reports Unknown again. 0 = keep it indefinitely.
-  uint8_t unknownHoldSamples = 0;
-};
-
 // Per-pin levels a board needs outside any driver's control. `boot` is applied
 // first thing in setup() (holdPowerRails()), `sleep` just before deep sleep
 // (PowerManager::powerDownRailsForSleep(), held through sleep). None leaves the
@@ -1257,11 +1227,8 @@ struct PowerConfig {
   // it is switched off for the session (input.power PIN_UNASSIGNED), so no
   // sleep arms it and the board sleeps with no wake source (reset starts it).
   bool powerPinIdleCheck = false;
-  // Data for the consumer: on external power with the battery reading below
-  // BatteryMonitor::CELL_PRESENT_MIN_MV, or while the charge-status ladder shows
-  // the charger's no-battery blink (the charger then holds the battery node near
-  // its float voltage), there is no cell, or one too flat for the charger to
-  // start, so the UI says so instead of showing a charge state.
+  // Reader Rev 1.04: CHG released on USB and P+ below 1 V is consistent
+  // with no chargeable cell. A cell removed under USB can leave P+ charged.
   bool noChargeableCellNotice = false;
 };
 
@@ -3010,29 +2977,8 @@ constexpr BoardProfile SILKSCREEN = {
                    .releasedMinMv = 3000,
                    .oversample = 16,
                    .stableSamples = 2},
-    // chargeLadder: USB_STAT IO9 (§3.7, §13.1): > 2.6 V charger idle, 1.8-2.6 V on
-    // battery, 0.8-1.35 V charging, 0.35-0.7 V complete (only once stable for 8
-    // samples; a swing of >= 70 mV there is the no-battery blink). 1 Hz, 0.5 s settle.
-    // A reading stuck outside every window for 30 s (the on-battery level is not yet
-    // measured, and could land in a gap) drops the last state, so the cutoff and the
-    // awake ceiling fall back to the cell reading instead of trusting a stale
-    // "external power". The host test
-    // libs/hardware/BatteryMonitor/test/host/test_charge_ladder_decoder.cpp copies
-    // the windows and the debounce, Complete, blink and unknown-hold counts: change
-    // both together.
-    .chargeLadder = {.pin = 9,
-                     .count = 4,
-                     .windows = {{2601, 0xFFFF, ChargeState::ExternalIdle},
-                                 {1800, 2600, ChargeState::OnBattery},
-                                 {800, 1350, ChargeState::Charging},
-                                 {350, 700, ChargeState::Complete}},
-                     .minIntervalMs = 1000,
-                     .settleAfterBootMs = 500,
-                     .debounceSamples = 2,
-                     .completeStableSamples = 8,
-                     .blinkDeltaMv = 70,
-                     .oversample = 16,
-                     .unknownHoldSamples = 30},
+    // Common ST/CHG bands plus the older TP4056 STDBY/empty-socket band.
+    .chargeLadder = bq21040::compatibleReaderLadder(),
     // displayProbe: probe at every cold boot (~115 ms with an SSD1677; the verdict
     // is not stored in NVS, so a panel swapped with the power off is always found),
     // reuse it on a deep-sleep wake, and take any UltraChip answer (a stable driven

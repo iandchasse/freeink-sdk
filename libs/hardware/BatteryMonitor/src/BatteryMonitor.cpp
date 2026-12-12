@@ -918,8 +918,11 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
     }
     if (BoardConfig::hasChargeStatusLadder()) {
       const BoardConfig::ChargeState state = chargeStatus();
-      status.chargingKnown = state != BoardConfig::ChargeState::Unknown && state != BoardConfig::ChargeState::NoBattery;
-      status.charging = state == BoardConfig::ChargeState::Charging;
+      // BQ21040 CHG can remain low in a temperature pause or high during top-up.
+      status.chargingKnown = (!(FREEINK_DEVICE_SILKSCREEN && BoardConfig::isSilkscreen()) ||
+                              state == BoardConfig::ChargeState::Complete) &&
+                             state != BoardConfig::ChargeState::Unknown && state != BoardConfig::ChargeState::NoBattery;
+      status.charging = status.chargingKnown && state == BoardConfig::ChargeState::Charging;
       bool externalKnown = false;
       status.externalPower = isExternalPowerPresent(&externalKnown);
       status.externalPowerKnown = externalKnown;
@@ -1036,8 +1039,8 @@ bool BatteryMonitor::isExternalPowerPresent(bool* known) const {
     if (known) *known = present || state == ChargeState::OnBattery;
     return present;
   }
-  bool observed = false;
 #if FREEINK_BATTERY_I2C_GAUGE
+  bool observed = false;
   const bool present = readChargerExternalPower(observed);
   if (observed) {
     if (known) *known = true;
@@ -1114,9 +1117,14 @@ bool BatteryMonitor::isBelowCutoff(bool* known, uint16_t* millivolts, const bool
 
   if (BoardConfig::hasChargeStatusLadder()) {
     using BoardConfig::ChargeState;
+    const bool silkscreen = FREEINK_DEVICE_SILKSCREEN && BoardConfig::isSilkscreen();
+    // Blocking work such as an OTA transfer can outlast the main-loop sample.
+    // This uses the same rate-limited sampler and its one-writer guard.
+    if (silkscreen) pollChargeStatus();
     const ChargeState state = chargeStatus();
-    if (state == ChargeState::ExternalIdle || state == ChargeState::Charging || state == ChargeState::Complete ||
-        state == ChargeState::NoBattery) {
+    if (silkscreen ? (confirmedExternalIdle() || state == ChargeState::Complete || state == ChargeState::NoBattery)
+                   : (state == ChargeState::ExternalIdle || state == ChargeState::Charging ||
+                      state == ChargeState::Complete || state == ChargeState::NoBattery)) {
       // External power carries the load (or there is no cell to protect).
       s_belowCount = 0;
       s_unknownSinceMs = 0;
@@ -1139,7 +1147,7 @@ bool BatteryMonitor::isBelowCutoff(bool* known, uint16_t* millivolts, const bool
   const uint16_t mv = readMillivoltsAveraged(16);
   s_lastMv = mv;
   if (millivolts) *millivolts = mv;
-  if (mv < CELL_PRESENT_MIN_MV) {
+  if (!(FREEINK_DEVICE_SILKSCREEN && BoardConfig::isSilkscreen()) && mv < CELL_PRESENT_MIN_MV) {
     s_belowCount = 0;  // no cell (USB-powered): P+ reads about 0 V
     if (known) *known = false;
     return false;
@@ -1162,6 +1170,10 @@ namespace {
 using ChargeDecoder = freeink::battery_detail::ChargeLadderDecoder<BoardConfig::ChargeLadderWindow>;
 std::atomic<uint8_t> g_chargeState{static_cast<uint8_t>(BoardConfig::ChargeState::Unknown)};
 std::atomic<bool> g_chargePollBusy{false};
+// Timestamp of a raw high sample corroborated by a matching debounced state.
+#if FREEINK_DEVICE_SILKSCREEN
+std::atomic<uint32_t> g_externalIdleAt{0};
+#endif
 std::atomic<bool> g_chargeEverDecoded{false};
 ChargeDecoder g_chargeDecoder;
 bool g_chargeSampled = false;
@@ -1263,7 +1275,20 @@ void BatteryMonitor::pollChargeStatus() {
     const BoardConfig::ChargeState previous = g_chargeDecoder.state();
     const BoardConfig::ChargeState state = g_chargeDecoder.feed(params, static_cast<int32_t>(mv));
     if (state != BoardConfig::ChargeState::Unknown) g_chargeEverDecoded.store(true);
-    const bool disproved = externalPowerDisproved(state, now);
+    const bool silkscreen = FREEINK_DEVICE_SILKSCREEN && BoardConfig::isSilkscreen();
+#if FREEINK_DEVICE_SILKSCREEN
+    if (silkscreen) {
+      const bool idle = state == BoardConfig::ChargeState::ExternalIdle && g_chargeDecoder.unknownRun() == 0 &&
+                        g_chargeDecoder.candidate() == BoardConfig::ChargeState::ExternalIdle &&
+                        g_chargeDecoder.candidateRun() >= ladder.debounceSamples;
+      g_externalIdleAt.store(idle ? now : 0);
+    }
+#endif
+    // Shared CHG uses the immediate cutoff. Legacy Complete retains its slow
+    // low-voltage cross-check so a clamped status pin cannot exempt it forever.
+    const auto trendState =
+        silkscreen && state != BoardConfig::ChargeState::Complete ? BoardConfig::ChargeState::Unknown : state;
+    const bool disproved = externalPowerDisproved(trendState, now);
     g_chargeState.store(static_cast<uint8_t>(disproved ? BoardConfig::ChargeState::OnBattery : state));
     if (state != previous) {
       LOG_DBG("BAT", "Charge status %u -> %u at %lu mV", static_cast<unsigned>(previous), static_cast<unsigned>(state),
@@ -1279,6 +1304,28 @@ void BatteryMonitor::pollChargeStatus() {
 
 BoardConfig::ChargeState BatteryMonitor::chargeStatus() {
   return static_cast<BoardConfig::ChargeState>(g_chargeState.load());
+}
+
+bool BatteryMonitor::confirmedExternalIdle(const bool fresh) {
+#if FREEINK_DEVICE_SILKSCREEN
+  const uint32_t at = g_externalIdleAt.load();
+  if (!BoardConfig::isSilkscreen() || at == 0 || static_cast<uint32_t>(millis() - at) > 1500U) return false;
+  if (!fresh) return true;
+  const auto& ladder = BoardConfig::ACTIVE.chargeLadder;
+  const uint8_t samples = ladder.oversample == 0 ? 1 : ladder.oversample;
+  uint32_t sum = 0;
+  {
+    const freeink::adc::Lock lock;
+    for (uint8_t i = 0; i < samples; ++i) sum += analogReadMilliVolts(ladder.pin);
+  }
+  const ChargeDecoder::Params params{ladder.windows,         ladder.count,
+                                     ladder.debounceSamples, ladder.completeStableSamples,
+                                     ladder.blinkDeltaMv,    ladder.unknownHoldSamples};
+  return ChargeDecoder::classify(params, static_cast<int32_t>(sum / samples)) == BoardConfig::ChargeState::ExternalIdle;
+#else
+  (void)fresh;
+  return false;
+#endif
 }
 
 bool BatteryMonitor::chargeStatusLost() {

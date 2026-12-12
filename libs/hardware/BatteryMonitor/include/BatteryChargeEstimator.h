@@ -146,7 +146,17 @@ class BatteryChargeEstimator {
     if (c.loadActive || !c.lightReady) { busyAt_ = now; busySeen_ = true; }
     quiet_ = !c.loadActive && !c.recentRefresh && c.lightReady &&
              (!busySeen_ || static_cast<uint32_t>(now - busyAt_) >= QUIET_MS);
-    if (c.supply == Supply::Unknown || c.supply == Supply::ExternalIdle || c.supply == Supply::NoBattery) return;
+    if (c.supply == Supply::Unknown || c.supply == Supply::NoBattery) return;
+    if (c.supply == Supply::ExternalIdle) {
+      if (previous != Supply::ExternalIdle) {
+        skip();
+        edgePending_ = false;
+        phase_ = Phase::Unknown;
+      }
+      saved_.supply = static_cast<uint8_t>(c.supply);
+      saved_.phase = static_cast<uint8_t>(phase_);
+      return;
+    }
     if (c.supply != previous) {
       rateRemainder_ = taperRemainder_ = 0;
       validSeen_ = false;
@@ -165,7 +175,7 @@ class BatteryChargeEstimator {
         phase_ = edgePending_ ? Phase::Step : Phase::Charging;
         resetTrend();
       } else if (c.supply == Supply::Battery) {
-        if (previous == Supply::Charging || previous == Supply::Complete) {
+        if (previous == Supply::Charging || previous == Supply::Complete || previous == Supply::ExternalIdle) {
           saved_.unplugAt = now;
           saved_.flags |= 8;
           // USB light changes do not measure a battery sag. Reuse only the
@@ -246,6 +256,14 @@ class BatteryChargeEstimator {
         }
       }
       show(false);
+    } else if (c.supply == Supply::ExternalIdle && !(saved_.flags & 1)) {
+      // A cold USB boot has no trusted estimate to hold. Seed once from a quiet
+      // voltage window; CHG released cannot confirm a full cell or its presence.
+      uint16_t trustedMv;
+      if (mean(now, 0, SAMPLE_WINDOW_MS, tag(Supply::ExternalIdle), trustedMv)) {
+        seed(std::min<uint16_t>(curve_(trustedMv), 990));
+        show(false);
+      }
     } else if (c.supply == Supply::Battery) {
       compensatedMv_ = clampMv(static_cast<int>(mv) + lightSag_);
       if (lightPending_ || (c.light && !lightValid_) ||

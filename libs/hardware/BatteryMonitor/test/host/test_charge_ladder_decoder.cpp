@@ -1,6 +1,5 @@
-// WINDOWS and PARAMS below are copies of SILKSCREEN.chargeLadder in
-// libs/hardware/BoardConfig/include/BoardConfig.h: change both together, or these
-// tests stop checking the windows and counts the board runs.
+// Historical TP4056 profile exercises the generic complete/blink decoder.
+// See test_bq21040.cpp for the current Rev 1.04 profile.
 
 #include <cstdio>
 
@@ -30,7 +29,7 @@ struct Window {
 
 using Decoder = freeink::battery_detail::ChargeLadderDecoder<Window>;
 
-// Mirrors BoardConfig.h SILKSCREEN.chargeLadder (silkscreen-pcb HARDWARE.md 3.7, 13.1).
+// Historical four-window TP4056 test vector.
 constexpr Window WINDOWS[] = {{2601, 0xFFFF, State::ExternalIdle},
                               {1800, 2600, State::OnBattery},
                               {800, 1350, State::Charging},

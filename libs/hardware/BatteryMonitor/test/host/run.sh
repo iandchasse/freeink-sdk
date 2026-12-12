@@ -11,6 +11,12 @@ cd "$(dirname "$0")"
 BUILD_DIR="${TMPDIR:-/tmp}/freeink-battery-tests"
 mkdir -p "$BUILD_DIR"
 "${PYTHON:-python3}" -I -B -X utf8 run_display_filter.py
+c++ -std=c++17 -Wall -Wextra -Werror test_bq21040.cpp -o "$BUILD_DIR/test_bq21040"
+"$BUILD_DIR/test_bq21040"
+c++ -std=c++17 -Wall -Wextra -Werror -DFREEINK_DEVICE_SILKSCREEN=1 \
+  -Istubs -I../../include -I../../../BoardConfig/include -I../../../XteinkDetect/test/host/stubs \
+  test_bq21040_power.cpp ../../src/BatteryMonitor.cpp -o "$BUILD_DIR/test_bq21040_power"
+"$BUILD_DIR/test_bq21040_power"
 c++ -std=c++17 -Wall -Wextra -Werror test_charge_ladder_decoder.cpp -o "$BUILD_DIR/test_charge_ladder_decoder"
 "$BUILD_DIR/test_charge_ladder_decoder"
 c++ -std=c++17 -Wall -Wextra -Werror \

@@ -31,6 +31,34 @@ uint16_t voltage(int tenths) {
 }
 
 int main() {
+  for (const uint32_t interval : {1000u, 1017u, 1300u}) {
+    Est usbIdle(CONFIG, percentTenthsFromNotches);
+    for (uint32_t i = 0; i < 3; ++i) {
+      feed(usbIdle, 2500 + i * interval, 4200, Supply::ExternalIdle);
+      if (i < 2) assert(usbIdle.shown() == Est::UNKNOWN);
+    }
+    assert(usbIdle.shown() == 99 && !(usbIdle.flags() & Est::ConfirmedFull));
+    for (uint32_t i = 3; i < 600; ++i) feed(usbIdle, 2500 + i * interval, 4200, Supply::ExternalIdle);
+    assert(usbIdle.shown() == 99);
+    feed(usbIdle, 2500 + 600 * interval, 4200, Supply::Complete);
+    assert(usbIdle.shown() == 100 && (usbIdle.flags() & Est::ConfirmedFull));
+
+    Est held(CONFIG, percentTenthsFromNotches);
+    for (uint32_t i = 0; i < 12; ++i) feed(held, 2500 + i * interval, 3850);
+    assert(held.shown() == 55);
+    for (uint32_t i = 12; i < 40; ++i) feed(held, 2500 + i * interval, 4200, Supply::ExternalIdle);
+    assert(held.shown() == 55);
+    Est resumed(CONFIG, percentTenthsFromNotches);
+    resumed.restore(held.save());
+    for (uint32_t i = 40; i < 45; ++i) feed(resumed, 2500 + i * interval, 4200, Supply::ExternalIdle);
+    assert(resumed.shown() == 55);
+    for (uint32_t i = 45; i < 60; ++i) feed(resumed, 2500 + i * interval, 3850);
+    assert(resumed.shown() == 55 && resumed.phase() == Phase::Relax);
+  }
+  Est emptyUsb(CONFIG, percentTenthsFromNotches);
+  for (uint32_t t = 2500; t < 30000; t += 1000) feed(emptyUsb, t, 0, Supply::ExternalIdle);
+  assert(emptyUsb.shown() == Est::UNKNOWN);
+
   // Real loop/ADC work makes the one-second sample interval slightly longer.
   for (const uint32_t interval : {1001u, 1017u, 1300u}) {
     Est jitter(CONFIG, percentTenthsFromNotches);
