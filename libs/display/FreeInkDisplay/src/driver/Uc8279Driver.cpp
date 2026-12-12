@@ -205,6 +205,7 @@ bool Uc8279Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* p
   if (_panelFaulted) return false;
 #endif
   const bool paintDestination = _directGrayOnPanel;
+  const bool unknownOld = paintDestination || !_oldPlaneValid;
   _directGrayOnPanel = false;
   _directGrayPass = false;
   (void)prev;  // single-buffer: DTM1 holds the previous frame from
@@ -219,9 +220,10 @@ bool Uc8279Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* p
   // initial-full budget is unspent (so the first content screen after boot is a
   // real clear, since CrossPoint paints home with FAST); DU only for a Fast
   // request with a baseline.
-  const bool useGc = (mode != RefreshMode::Fast) || !_oldPlaneValid ||
-                     _forceFullSyncNext || _initialFullsRemaining > 0;
+  const bool useGc = (mode != RefreshMode::Fast) || unknownOld || _forceFullSyncNext || _initialFullsRemaining > 0;
 
+#if FREEINK_SILKSCREEN_UC8279_800
+  // Manufacturer B/W tables retain their panel-tested Direct-to-B/W preparation.
   if (paintDestination) {
     grayWindowIn(bus);
     bus.sendPlaneFlippedInverted(CMD_DTM1, fb, _h, _wb);
@@ -255,6 +257,20 @@ bool Uc8279Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* p
     bus.fillPlane(CMD_DTM1, 0xFF, _h, _wb);
     bus.cmd(CMD_DATA_STOP);
   }
+#else
+  // KW planes: OLD (0x10) + NEW (0x13). With a baseline, OLD is the frame
+  // synced in displayFinish(). Without one, OLD gets the target too, so GC
+  // selects only the WW and BB rows. Both drive +26/-26 frames and end on the
+  // target. A white OLD would select the one-way WB row (+26) for every black
+  // pixel, and that net DC accumulates over Direct <-> B/W round trips.
+  if (unknownOld) {
+    grayWindowIn(bus);
+    bus.sendPlaneFlipped(CMD_DTM1, fb, _h, _wb);
+    bus.cmd(CMD_DATA_STOP);
+  } else {
+    bus.cmd(CMD_PARTIAL_IN);  // enter the full-panel PTL window set in init
+  }
+#endif
   bus.sendPlaneFlipped(CMD_DTM2, fb, _h, _wb);
   bus.cmd(CMD_DATA_STOP);
 

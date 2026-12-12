@@ -57,8 +57,15 @@ namespace freeink {
 enum class BusyPolarity { X3TwoPhase };
 class EpdBus {
   uint8_t command=0;
-  void setCommand(uint8_t c) { command=c; if(c==0x12) ++refreshes; }
+  void setCommand(uint8_t c) {
+    command=c;
+    if(c != 0x12) return;
+    ++refreshes;
+    drfs.push_back({oldPlane.empty() ? uint8_t(0) : oldPlane[0], newPlane.empty() ? uint8_t(0) : newPlane[0], {}});
+    for(int r=0; r<5; ++r) drfs.back().rows[r] = rows[r];
+  }
   void payload(const uint8_t* p, size_t n) {
+    if(command >= 0x20 && command <= 0x24 && (n == 42 || n == 49)) rows[command-0x20].assign(p,p+n);
     if(command == 0x20 && n == 42) lastBwBank.assign(p,p+n);
     if(n == 49) {
       if(command == 0x20) rawRegisters.clear();
@@ -68,6 +75,9 @@ class EpdBus {
   }
 public:
   std::vector<uint8_t> oldPlane, newPlane, lastBank, rawRegisters, lastBwBank;
+  std::vector<uint8_t> rows[5];
+  struct Refresh { uint8_t oldByte, newByte; std::vector<uint8_t> rows[5]; };
+  std::vector<Refresh> drfs;
   unsigned refreshes=0;
   // The real bus opens a Transaction for each call below and holds one for beginTxn(): see the model.
   EpdBusTxnModel model;

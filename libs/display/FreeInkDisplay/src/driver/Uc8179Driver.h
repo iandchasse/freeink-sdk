@@ -70,11 +70,21 @@ class Uc8179Driver : public PanelDriver {
   void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
   void begin(EpdBus& bus) override;
   void deepSleep(EpdBus& bus) override;
+  void refreshVcom(EpdBus& bus) override;
+  // Measured on an X4 Pro with a gray chart through the sleep image path: dark
+  // and light gray at 0.24 and 0.70 of the way from black to white.
+  void imageGrayLevels(uint8_t levels[4]) const override {
+    levels[0] = 0;
+    levels[1] = 60;
+    levels[2] = 179;
+    levels[3] = 255;
+  }
 
   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
   bool displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
   void displayFinish(EpdBus& bus, const uint8_t* fb) override;
   bool supportsAsyncDisplay() const override { return true; }
+  bool grayRefreshInFlight() const override { return _pendingText; }
 
   void requestResync(uint8_t settlePasses) override;
   void skipInitialResync() override;
@@ -108,6 +118,21 @@ class Uc8179Driver : public PanelDriver {
  private:
   X4ProTextAa _textAa;
   bool _readerRefresh = false;
+  // X4 Pro / X4C: registers, VCOM and one-pass text policy of stock firmware
+  // 26120701. The C3 X4 keeps the older stock behaviour.
+  bool _s3Stock = false;
+  // VCOM_DC (0x82) holds the default 0x14 written at power-on; a text page
+  // that writes its own value clears this so the next refresh restores it.
+  bool _vcomDefault = false;
+  // The panel's VCOM_DC, measured at the first power-on (X4 Pro / X4C).
+  uint8_t _vcomDc = 0x14;
+  TextPagePolicy _textPolicy;
+  uint8_t psr1() const { return _s3Stock ? 0x48 : _cfg.psr1; }
+  uint8_t pfs() const { return _s3Stock ? 0x00 : _cfg.pfs; }
+  // PON if the panel is off, then the default VCOM_DC if it was overridden.
+  void powerOn(EpdBus& bus, const char* tag);
+  void displayTextPage(EpdBus& bus, bool turnOff);
+  void finishTextPage(EpdBus& bus);
   void initController(EpdBus& bus);
   void startBwRefresh(EpdBus& bus, bool fast);
   void configureDirectGrayscale(EpdBus& bus);
@@ -183,6 +208,7 @@ class Uc8179Driver : public PanelDriver {
 
   // Async split state (see Uc8279Driver for the contract).
   bool _pendingRefresh = false;
+  bool _pendingText = false;  // one-pass text waveform started, not yet waited out
   bool _pendingTurnOff = false;
   bool _pendingPartial = false;  // this refresh used the PTIN/PTOUT partial path
 };

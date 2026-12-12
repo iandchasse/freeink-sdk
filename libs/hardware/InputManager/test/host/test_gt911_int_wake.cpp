@@ -280,6 +280,17 @@ void testFlagOffLeavesConfigAlone() {
 }  // namespace
 
 int main() {
+  // Deferred setup exposes no controller until the actual probe has completed.
+  {
+    Wire.loadFactory(1);
+    InputManager in;
+    in.begin(/*startTouch=*/false);
+    assert(in.activeTouchController() == BoardConfig::TouchController::None);
+    in.startTouch();
+    assert(in.hasTouch());
+    assert(in.activeTouchController() == BoardConfig::TouchController::Gt911);
+  }
+
 #if FREEINK_GT911_INT_WAKE
   testPatchAppliedOncePerBootWhenDroppedOnReset();
   testRebeginRefusedWithdrawsPin();

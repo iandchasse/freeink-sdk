@@ -4,8 +4,32 @@
 #include <cassert>
 #include <iostream>
 #include <vector>
+
 #include "driver/Uc8279Driver.h"
 #include "lut/Uc8279X3Luts.h"
+
+// Net source frames (VSH minus VSL) a pixel gets from one LUT row. These are
+// counts from the table bytes, not a measurement of panel charge.
+static long netFrames(const std::vector<uint8_t>& row) {
+  long net = 0;
+  for (size_t g = 0; g + 5 <= row.size(); g += 7)
+    for (size_t k = 1; k <= 4; ++k) {
+      const long frames = row[g + k] & 0x3F;
+      net += row[g] * ((row[g + k] >> 6) == 1 ? frames : (row[g + k] >> 6) == 2 ? -frames : 0);
+    }
+  return net;
+}
+
+// Net frames for bit `mask` of plane byte 0 over DRFs [from, end).
+static long ledger(const freeink::EpdBus& bus, size_t from, uint8_t mask) {
+  long net = 0;
+  for (size_t i = from; i < bus.drfs.size(); ++i) {
+    const auto& r = bus.drfs[i];
+    const bool o = r.oldByte & mask, n = r.newByte & mask;  // 1 = white
+    net += netFrames(r.rows[o && n ? 1 : n ? 2 : o ? 3 : 4]);
+  }
+  return net;
+}
 
 int main() {
   using namespace freeink;
@@ -115,5 +139,27 @@ int main() {
     assert(bus.model.log.empty());
   }
   assert(bus.model.nestedCalls == 0 && bus.model.alive == 0);
-  std::cout << "PASS: UC8279 overlay/absolute LUT mapping, unchanged planes, cleanup, wake and strip uploads\n";
+  // B/W paints without a binary OLD frame (cold, or over a Direct gray image)
+  // must not leave net DC. Bit 7 of the page is black ink, bit 0 white paper.
+  {
+    EpdBus b;
+    Uc8279Driver d;
+    std::vector<uint8_t> page(n, 0x0F);
+    d.begin(b);
+    d.display(b, page.data(), nullptr, RefreshMode::Full, false);
+    assert(ledger(b, 0, 0x80) == 0 && ledger(b, 0, 0x01) == 0);
+    const size_t trips = b.drfs.size();
+    for (int trip = 0; trip < 6; ++trip) {
+      d.beginGrayscale(b, page.data(), GrayscaleMode::Direct, RefreshMode::Half, false);
+      d.copyGrayscaleLsb(b, lsb.data());
+      d.copyGrayscaleMsb(b, msb.data());
+      d.displayGray(b, page.data(), true, nullptr, true);
+      const auto before = b.refreshes;
+      d.display(b, page.data(), nullptr, RefreshMode::Full, false);
+      assert(b.refreshes == before + 1 && b.newPlane == page);
+    }
+    assert(ledger(b, trips, 0x80) == 0 && ledger(b, trips, 0x01) == 0);
+  }
+  std::cout << "PASS: UC8279 overlay/absolute LUT mapping, unchanged planes, cleanup, wake, strip uploads and "
+               "DC-neutral rebase\n";
 }

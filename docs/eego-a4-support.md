@@ -116,8 +116,9 @@ panel left powered on a static screen fuzzed and showed earlier screens.
 Whether a static image stays clean once powered off this way needs hardware
 validation.
 
-Every session uses the stock V1.0.3 power and VCOM settings
-(PWR 03 00 72 72, VCOM_DC 0x32). B/W previously used stronger rails
+Every session uses the stock V1.0.3 power settings (PWR 03 00 72 72).
+VCOM_DC uses the median of three valid saved measurements, falling back to
+the stock 0x32 until three exist. Wake does not measure VCOM. B/W previously used stronger rails
 (PWR 43 00 78 78 17); with those, static screens fuzzed while idle at every B/W
 VCOM_DC tried (0x24, 0x26, 0x32) on different units. The stock rails need
 physical idle validation, plus a check that fast refreshes still clear and for

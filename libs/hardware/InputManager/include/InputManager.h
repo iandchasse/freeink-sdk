@@ -138,6 +138,11 @@ class InputManager {
   // True if this board has a touch controller configured.
   bool hasTouch() const;
 
+  // None until a controller is active; otherwise the primary or fallback found.
+  BoardConfig::TouchController activeTouchController() const {
+    return hasTouch() ? touchSleepController : BoardConfig::TouchController::None;
+  }
+
   // TouchConfig::requireFocalTechId: this boot's probe met a device at the
   // primary touch address whose chip id (refusedTouchId(), the 0xA3 byte) is not
   // FocalTech's, and no controller was found, so that device got no writes and
@@ -578,8 +583,11 @@ class InputManager {
   static void gslCalibrate(uint16_t rawX, uint16_t rawY, int16_t& screenX, int16_t& screenY);
   bool gslWrite(uint8_t reg, const uint8_t* data, uint8_t len);
   bool gslRead(uint8_t reg, uint8_t* buf, uint8_t len);
-  void beginTma525c();               // Onyx Picco Parade TMA525C (I2C 0x24) init/reset
+  void beginTma525c();  // Onyx Picco Parade TMA525C (I2C 0x24) init/reset
   void pollTma525c(unsigned long now);
+  enum class Tma525cReport : uint8_t { None, Contacts, Lifted };
+  Tma525cReport readTma525cReport(unsigned long now);
+  void releaseTma525c(unsigned long now);
   bool gslUploadFirmware();
 
   enum class MultiTouchGestureState : uint8_t { Idle, Tracking, Blocked };

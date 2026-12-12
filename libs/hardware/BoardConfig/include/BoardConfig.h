@@ -1466,15 +1466,15 @@ constexpr SdmmcPins NO_SDMMC = {
 constexpr BatteryGaugeConfig NO_GAUGE = {PIN_UNASSIGNED, PIN_UNASSIGNED, 0, 0, 0};  // ADC battery
 
 // Shared display SPI default for every Xteink board and controller variant.
-constexpr uint32_t XTEINK_DISPLAY_SPI_HZ = 10000000u;
+constexpr uint32_t XTEINK_DISPLAY_SPI_HZ = 16000000u;  // 80 MHz APB / 5
 
 // --- Xteink X4 — ESP32-C3, SSD1677 (800x480) ---------------------------------
-// Default 10 MHz, like the other Xteink profiles. Preserve the explicit legacy
+// Default 16 MHz, like the other Xteink profiles. Preserve the explicit legacy
 // 40 MHz opt-in for consumers that have validated it on their hardware.
 #ifdef FREEINK_X4_OVERCLOCK_SPI
 #define FREEINK_X4_DISPLAY_SPI_HZ 40000000u
 #else
-#define FREEINK_X4_DISPLAY_SPI_HZ 10000000u
+#define FREEINK_X4_DISPLAY_SPI_HZ XTEINK_DISPLAY_SPI_HZ
 #endif
 constexpr BoardProfile XTEINK_X4 = {Board::XteinkX4,
                                     "xteink_x4",
@@ -1521,7 +1521,7 @@ constexpr BoardProfile XTEINK_X3 = {
     792,
     528,
     {8, 10, 21, 4, 5, 6, PIN_UNASSIGNED},
-    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 10 MHz
+    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 16 MHz
     // powerEnable=GPIO13 = the X3 SD-rail power switch (active-high; HIGH at boot
     // powers the card, the sleep path drives it LOW). Confirmed by X3 factory-firmware
     // RE: setup() does digitalWrite(13,HIGH); every deep-sleep does digitalWrite(13,LOW).
@@ -1560,7 +1560,7 @@ constexpr BoardProfile XTEINK_X3_UC8279 = {
     792,
     528,
     {8, 10, 21, 4, 5, 6, PIN_UNASSIGNED},
-    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 10 MHz
+    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 16 MHz
     {PIN_UNASSIGNED, 7, PIN_UNASSIGNED, 12, 13, false, 0},  // SD powerEnable=GPIO13 (active-high) — see XTEINK_X3
     {0, 1, 2, 3, 4, 5, 3, false},
     0,
@@ -2103,7 +2103,8 @@ constexpr BoardProfile STICKY = {
     // vendor demo's pin_config.h confirms these as the EPD bus pins), SD_CS8,
     // SD_PWR_EN10. SD bus-sharing is inferred (the demo doesn't exercise SD) —
     // verify CS/transactions don't collide with the panel on hardware.
-    {13, 12, 14, 8, 10, false, 0},
+    // spiHz 20 MHz: the SD clock Seeed's stock firmware uses.
+    {13, 12, 14, 8, 10, false, 20000000},
     // up5 down6; OK/confirm == power button GPIO4 (vendor demo: PIN_BTN_OK = PIN_POWER_BTN).
     // back/left/right come from touch. Active-low (10K pull-ups to VDD_3V3, button to GND).
     {PIN_UNASSIGNED, 4, PIN_UNASSIGNED, PIN_UNASSIGNED, 5, 6, 4, false},
@@ -2147,7 +2148,18 @@ constexpr BoardProfile STICKY = {
     // Seeed's firmware team; native firmware drives it). Without it the pin's
     // JTAG reset-default pull-up disables charging the whole time we're awake
     // (~0.06 A USB input awake vs ~0.5 A once sleep isolates the pad).
-    {45, 46, 39, false}};
+    {45, 46, 39, false},
+    0,                   // displayControllerVariant
+    {},                  // viewableInsets
+    false,               // batteryChargeStatusActiveHigh
+    NO_I2C_FRONTLIGHT,   // i2cFrontlight
+    {},                  // haptic
+    0,                   // headerOffsetY
+    0,                   // cornerRadius
+    0,                   // tabBarOffsetY
+    100,                 // tabBarHeightPct
+    100,                 // tabBarWidthPct
+    68};                 // wifiMaxTxPower: 17 dBm, the cap Seeed's stock firmware applies
 
 // --- Waveshare ESP32-S3-ePaper-3.97 — ESP32-S3-WROOM-1-N16R8, SSD1677 800x480 --
 // Pins come from the vendor demo sources (waveshareteam/ESP32-S3-ePaper-3.97):
@@ -2383,7 +2395,7 @@ constexpr BoardProfile XTEINK_X4_PRO = {
     // needed. GPIO1 also triggers a refresh when toggled (likely a panel power
     // enable), but the panel works without driving it, so powerEnable stays unset.
     {12, 11, 13, 18, 14, 6, PIN_UNASSIGNED},
-    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 10 MHz across SSD1677/UC8179/UC8279 batches
+    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 16 MHz across SSD1677/UC8179/UC8279 batches
     // SD is native SDMMC (see the sdmmc field below) — the card is silent to SPI-mode CMD0 on
     // hardware. This SPI SdPins entry is retained only for its powerEnable=GPIO5, the SD enable
     // used by the SDMMC mount path. GPIO5 is ACTIVE-LOW: SdmmcBlockDevice pulses it HIGH→LOW
@@ -2533,7 +2545,7 @@ constexpr BoardProfile XTEINK_X4_CLASSIC = {
     // from NVS screenType. GPIO1 supplies the panel/peripheral rail.
     // {SCLK, MOSI, CS, DC, RST, BUSY, powerEnable}
     {12, 11, 13, 14, 10, 18, PIN_UNASSIGNED},
-    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 10 MHz
+    XTEINK_DISPLAY_SPI_HZ,  // displaySpiHz: 16 MHz
     // SD SPI view retained only for consistency; the card mounts via the native SDMMC
     // block device (sdmmc field below). GPIO6 is its active-low enable; the stock mount
     // pulses HIGH->LOW and leaves it LOW while the card is in use.
@@ -3066,7 +3078,7 @@ constexpr BoardProfile derive(BoardProfile p) {
   // while awake (EpdBus), none of the SSD1677's pull-down. Neither is held into sleep.
   p.display.busyPullDown = false;
   p.display.busyPullUp = true;
-  p.displaySpiHz = XTEINK_DISPLAY_SPI_HZ;  // the X3's proven 10 MHz, not the SSD1677's 20
+  p.displaySpiHz = 10000000;  // Keep this board's validated 10 MHz independently of Xteink defaults.
   p.touch = NO_TOUCH;
   // displayProbe is SILKSCREEN's, but the controller is known: forced (the build chose it: leave the bus
   // alone, a cold boot and a deep-sleep wake make no bus traffic for identification) and no verdict cache.
@@ -3244,6 +3256,8 @@ static_assert(silkscreen_368::sameParkedPins(SILKSCREEN_368, SILKSCREEN),
 // The controller is fixed in data and nothing is probed: the UC8279d, a forced policy (the build chose it, so a
 // cold boot and a deep-sleep wake make no bus traffic for identification) and no verdict cache. The 4.26" board's
 // SILKSCREEN_DISPLAY_CONTROLLER is not what sets any of it (it is refused above unless it is =uc8279).
+static_assert(SILKSCREEN_368.displaySpiHz == 10000000,
+              "Silkscreen 3.68 keeps its validated 10 MHz display bus");
 static_assert(SILKSCREEN_368.displayController == DisplayController::UC8279,
               "Silkscreen 3.68\" is a UC8279d panel and only that: its profile's controller is fixed, not probed");
 static_assert(SILKSCREEN_368.displayProbe.forced && !SILKSCREEN_368.displayProbe.cacheAcrossDeepSleep,
@@ -3585,6 +3599,14 @@ inline bool hasTouch() { return ACTIVE.touch.controller != TouchController::None
 // their keys (TouchConfig::buttonsAlongsideTouch).
 inline bool hasFrontButtons() { return !hasTouch() || ACTIVE.touch.buttonsAlongsideTouch; }
 inline bool hasHomeKey() { return ACTIVE.touch.hasHomeKey; }
+// Front Left/Right keys. Their absence means a side rocker (three side keys +
+// BOOT, e.g. the Waveshare 3.97) rather than a row of keys under the screen, so
+// there is no second axis for a key grid and no front-button row to label.
+// A single-pin ADC ladder (OnePage) carries Left/Right without per-key pins.
+inline bool hasHorizontalKeys() {
+  return ACTIVE.input.left != PIN_UNASSIGNED || ACTIVE.input.right != PIN_UNASSIGNED ||
+         ACTIVE.input.adcLadderPin != PIN_UNASSIGNED;
+}
 inline bool hasPwmFrontlight() { return ACTIVE.frontlight.gpio != PIN_UNASSIGNED || ACTIVE.frontlight.viaPm1Pwm; }
 inline bool hasI2cFrontlight() { return ACTIVE.i2cFrontlight.controller != I2cFrontlightController::None; }
 inline bool hasColorTemperatureFrontlight() {
